@@ -30,6 +30,11 @@ cvar_t* phbf_zoff_duck;
 // Server legs turning before the model's = raise it, after = lower it.
 cvar_t hbf_gait_thresh = { "hbf_gait_thresh", "97.0805597", FCVAR_SERVER, 0.0f, NULL };
 cvar_t* phbf_gait_thresh;
+// How fast standing legs turn: fast = while following (client: 3.5), slow = while planted (client: 0.05). Bigger = legs catch up sooner.
+cvar_t hbf_gait_fast = { "hbf_gait_fast", "3.5", FCVAR_SERVER, 0.0f, NULL };
+cvar_t hbf_gait_slow = { "hbf_gait_slow", "0.05", FCVAR_SERVER, 0.0f, NULL };
+cvar_t* phbf_gait_fast;
+cvar_t* phbf_gait_slow;
 // 2 = same, shifted back per move by the time of the moves that follow it in the packet. 1 = experimental: pose of a shot is taken at the engine's own rewind time (acked packet time - max(lerp, update interval)), interpolated between the two packets around it; 0 = pose of the acked packet
 cvar_t hbf_unlag_pose = { "hbf_unlag_pose", "0", FCVAR_SERVER, 0.0f, NULL };
 cvar_t* phbf_unlag_pose;
@@ -542,13 +547,13 @@ void StudioEstimateGait(player_anim_params_s& params)
 				flYaw -= 360;
 
 			if (flYaw > -5.0 && flYaw < 5.0)
-				params.m_flYawModifier = 0.05;
+				params.m_flYawModifier = phbf_gait_slow->value;
 
 			if (flYaw < -phbf_gait_thresh->value || flYaw > phbf_gait_thresh->value)
-				params.m_flYawModifier = 3.5;
+				params.m_flYawModifier = phbf_gait_fast->value;
 
 			if (phbf_gait_track && phbf_gait_track->value)
-				params.m_flYawModifier = 3.5;
+				params.m_flYawModifier = phbf_gait_fast->value;
 
 			if (dt < 0.25)
 				flYawDiff *= sdt * params.m_flYawModifier;
@@ -1497,6 +1502,10 @@ bool OnMetaAttach()
 	phbf_zoff_stand = CVAR_GET_POINTER(hbf_zoff_stand.name);
 	CVAR_REGISTER(&hbf_zoff_duck);
 	phbf_zoff_duck = CVAR_GET_POINTER(hbf_zoff_duck.name);
+	CVAR_REGISTER(&hbf_gait_fast);
+	phbf_gait_fast = CVAR_GET_POINTER(hbf_gait_fast.name);
+	CVAR_REGISTER(&hbf_gait_slow);
+	phbf_gait_slow = CVAR_GET_POINTER(hbf_gait_slow.name);
 	CVAR_REGISTER(&hbf_gait_thresh);
 	phbf_gait_thresh = CVAR_GET_POINTER(hbf_gait_thresh.name);
 	CVAR_REGISTER(&hbf_unlag_pose);
