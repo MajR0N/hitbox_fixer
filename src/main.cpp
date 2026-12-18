@@ -26,8 +26,9 @@ cvar_t hbf_zoff_stand = { "hbf_zoff_stand", "0", FCVAR_SERVER, 0.0f, NULL };
 cvar_t hbf_zoff_duck = { "hbf_zoff_duck", "0", FCVAR_SERVER, 0.0f, NULL };
 cvar_t* phbf_zoff_stand;
 cvar_t* phbf_zoff_duck;
-// Degrees of torso twist at which standing legs start to follow (client: 90). Server legs turning before the model's = raise it, after = lower it.
-cvar_t hbf_gait_thresh = { "hbf_gait_thresh", "90", FCVAR_SERVER, 0.0f, NULL };
+// Degrees of torso twist at which standing legs start to follow. Tuned live on a real client: measured on the live server: above this value the model leads, below it the hitbox leads (the code's 90 plus our ~8 deg of yaw lag).
+// Server legs turning before the model's = raise it, after = lower it.
+cvar_t hbf_gait_thresh = { "hbf_gait_thresh", "97.0805597", FCVAR_SERVER, 0.0f, NULL };
 cvar_t* phbf_gait_thresh;
 // 2 = same, shifted back per move by the time of the moves that follow it in the packet. 1 = experimental: pose of a shot is taken at the engine's own rewind time (acked packet time - max(lerp, update interval)), interpolated between the two packets around it; 0 = pose of the acked packet
 cvar_t hbf_unlag_pose = { "hbf_unlag_pose", "0", FCVAR_SERVER, 0.0f, NULL };
