@@ -123,7 +123,7 @@ void HBF_DrawHitboxes(int player, int bonesComputed)
 	if (player < 0 || player >= MAX_CLIENTS || !g_hbfDrawNow || !g_hbfShooter || nofind || (g_hbfShooter->v.flags & FL_FAKECLIENT) ||
 		!HBF_Dev(3, player) || gpGlobals->time < next[player] || !g_pstudiohdr || bonesComputed != g_pstudiohdr->numbones)
 		return; // bonesComputed != numbones: partial chain, other bones are stale
-	next[player] = gpGlobals->time + 0.2;
+	next[player] = gpGlobals->time + 0.1;
 	auto hb = (const mstudiobbox_t*)((const byte*)g_pstudiohdr + g_pstudiohdr->hitboxindex);
 	for (int i = 0; i < g_pstudiohdr->numhitboxes; i++)
 	{
@@ -141,11 +141,11 @@ void HBF_DrawHitboxes(int player, int bonesComputed)
 				hi[a] = std::fmax(hi[a], w);
 			}
 		}
-		g_engfuncs.pfnMessageBegin(MSG_ONE_UNRELIABLE, SVC_TEMPENTITY, nullptr, g_hbfShooter);
+		g_engfuncs.pfnMessageBegin(MSG_ONE, SVC_TEMPENTITY, nullptr, g_hbfShooter); // reliable: never dropped -> no blinking
 		g_engfuncs.pfnWriteByte(TE_BOX);
 		for (int a = 0; a < 3; a++) g_engfuncs.pfnWriteCoord(lo[a]);
 		for (int a = 0; a < 3; a++) g_engfuncs.pfnWriteCoord(hi[a]);
-		g_engfuncs.pfnWriteShort(3); // life, 0.1s units
+		g_engfuncs.pfnWriteShort(2); // life, 0.1s units; refresh is 0.1s so a box is replaced before it expires
 		g_engfuncs.pfnWriteByte(0); g_engfuncs.pfnWriteByte(255); g_engfuncs.pfnWriteByte(0);
 		g_engfuncs.pfnMessageEnd();
 	}
@@ -1033,14 +1033,16 @@ void ProcessAnimParams(int id, int host_id, player_anim_params_s& params, player
 
 	if (state && phbf_developer && phbf_developer->value >= 2 && id >= 0 && id < MAX_CLIENTS)
 	{
-		static double nextdump[MAX_CLIENTS];
-		if (gpGlobals->time >= nextdump[id])
+		static double nextdump[2][MAX_CLIENTS]; // [0] server frame (host 0), [1] per-viewer packets, so host>0 lines are not starved
+		double& nd = nextdump[host_id != 0][id];
+		if (gpGlobals->time >= nd)
 		{
-			nextdump[id] = gpGlobals->time + 0.5;
-			HBF_LOG(2, id, "host %d seq %d gait %d gaityaw %.1f yaw %.1f blend %d/%d frac %.2f dt %.3f moved %.2f",
+			nd = gpGlobals->time + 0.5;
+			HBF_LOG(2, id, "host %d seq %d gait %d gaityaw %.1f yaw %.1f blend %d/%d frac %.2f dt %.3f moved %.2f lerp %dms vel %.0f",
 				host_id, params.sequence, params.gaitsequence, params.gaityaw, params.final_angles.y,
 				params.blending[0], params.blending[1], frac, params.m_clTime - params.m_clOldTime,
-				(params.final_origin - state->origin).Length());
+				(params.final_origin - state->origin).Length(),
+				host_id ? (int)api->GetClient(host_id - 1)->lastcmd.lerp_msec : 0, state->velocity.Length()); // moved/vel*1000 = effective delay in ms
 		}
 	}
 }
