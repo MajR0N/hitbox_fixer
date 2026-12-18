@@ -16,6 +16,10 @@ cvar_t* phbf_developer;
 // entity index (1-based, as printed in the logs) to restrict logging to; 0 = all players
 cvar_t hbf_developer_player = { "hbf_developer_player", "0", FCVAR_SERVER, 0.0f, NULL };
 cvar_t* phbf_developer_player;
+
+// test switch: 1 = standing legs always follow the aim (skip the 5..90 degree "planted" latch) -> A/B which one the real client shows
+cvar_t hbf_gait_track = { "hbf_gait_track", "0", FCVAR_SERVER, 0.0f, NULL };
+cvar_t* phbf_gait_track;
 char g_ExecConfigCmd[MAX_PATH];
 std::unique_ptr<players_api> api;
 GameType_e g_eGameType;
@@ -432,6 +436,9 @@ void StudioEstimateGait(player_anim_params_s& params)
 				params.m_flYawModifier = 0.05;
 
 			if (flYaw < -90.0 || flYaw > 90.0)
+				params.m_flYawModifier = 3.5;
+
+			if (phbf_gait_track && phbf_gait_track->value)
 				params.m_flYawModifier = 3.5;
 
 			if (dt < 0.25)
@@ -1257,6 +1264,8 @@ bool OnMetaAttach()
 	CVAR_REGISTER(&hbf_developer);
 	phbf_developer = CVAR_GET_POINTER(hbf_developer.name);
 	CVAR_REGISTER(&hbf_developer_player);
+	CVAR_REGISTER(&hbf_gait_track);
+	phbf_gait_track = CVAR_GET_POINTER(hbf_gait_track.name);
 	phbf_developer_player = CVAR_GET_POINTER(hbf_developer_player.name);
 
 	HF_Init_Config();
