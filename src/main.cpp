@@ -116,7 +116,7 @@ void HBF_CheckBones(int player, const int* chain, int n)
 // level 3: every 0.1s send ONE target's hitboxes to the viewer as TE_BEAMPOINTS "bones": the target nearest the crosshair,
 // or the one picked with hbf_developer_player. One beam per hitbox along its longest axis, thickness = its cross-section, head red.
 // The pose is the one the viewer's client is displaying right now (last sent packet), NOT the rewound pose a shot tests,
-// so the beams must sit on the model even while it moves. hbf_developer 4 adds the old AABB boxes. A shot that registers outside them is a real desync.
+// so the beams must sit on the model even while it moves. hbf_developer 4 adds two edges of each true-size rotated box. A shot that registers outside them is a real desync.
 // ponytail: a thick line instead of the 12-edge OBB wireframe (~6KB per refresh over the reliable channel); the box's orientation is still exact, only the cross-section is a round-ish ribbon.
 extern studiohdr_t* g_pstudiohdr;
 edict_t* g_hbfShooter; // set in PlayerPreThink, cleared in PlayerPostThinkPost
@@ -145,50 +145,38 @@ void HBF_DrawHitboxes(int player, int bonesComputed)
 			mid[a] = (hb[i].bbmax[a] + hb[i].bbmin[a]) * 0.5f;
 			if (ext[a] > ext[ax]) ax = a;
 		}
-		float w[2][3];
-		for (int e = 0; e < 2; e++)
-		{
-			float p[3] = { mid[0], mid[1], mid[2] };
-			p[ax] = e ? hb[i].bbmax[ax] : hb[i].bbmin[ax];
-			for (int a = 0; a < 3; a++)
-				w[e][a] = m[a][0] * p[0] + m[a][1] * p[1] + m[a][2] * p[2] + m[a][3];
-		}
 		float thick = (ext[0] + ext[1] + ext[2] - ext[ax]) * 0.5f; // half the mean of the two other sides: a thin core, so a hit outside it is a clear miss of the hitbox centre line
-		g_engfuncs.pfnMessageBegin(MSG_ONE, SVC_TEMPENTITY, nullptr, g_hbfShooter); // reliable: never dropped -> no blinking
-		g_engfuncs.pfnWriteByte(TE_BEAMPOINTS);
-		for (int e = 0; e < 2; e++)
-			for (int a = 0; a < 3; a++) g_engfuncs.pfnWriteCoord(w[e][a]);
-		g_engfuncs.pfnWriteShort(spr);
-		g_engfuncs.pfnWriteByte(0); g_engfuncs.pfnWriteByte(0); // start frame, framerate
-		g_engfuncs.pfnWriteByte(2); // life, 0.1s units; refresh is 0.1s so a beam is replaced before it expires
-		g_engfuncs.pfnWriteByte((int)clamp<float>(thick * 5.f, 1.f, 255.f)); // width, 0.1 unit
-		g_engfuncs.pfnWriteByte(0); // noise
 		bool head = hb[i].group == 1;
-		g_engfuncs.pfnWriteByte(head ? 255 : 0); g_engfuncs.pfnWriteByte(head ? 0 : 255); g_engfuncs.pfnWriteByte(0);
-		g_engfuncs.pfnWriteByte(200); g_engfuncs.pfnWriteByte(0); // brightness, scroll speed
-		g_engfuncs.pfnMessageEnd();
-
-		if (phbf_developer->value < 4)
-			continue;
-		// level 4: also the old world-axis AABB (TE_BOX, bigger than the real rotated box), yellow so it can be told from the lines
-		float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
-		for (int c = 0; c < 8; c++)
+		// one beam along the longest axis; ob/oc pick the other two coordinates: -1 = min, 1 = max, 0 = middle
+		auto edge = [&](int ob, int oc, int width, int r, int g, int bl)
 		{
-			const float p[3] = { c & 1 ? hb[i].bbmax[0] : hb[i].bbmin[0], c & 2 ? hb[i].bbmax[1] : hb[i].bbmin[1], c & 4 ? hb[i].bbmax[2] : hb[i].bbmin[2] };
-			for (int a = 0; a < 3; a++)
+			int b = (ax + 1) % 3, c = (ax + 2) % 3;
+			g_engfuncs.pfnMessageBegin(MSG_ONE, SVC_TEMPENTITY, nullptr, g_hbfShooter); // reliable: never dropped -> no blinking
+			g_engfuncs.pfnWriteByte(TE_BEAMPOINTS);
+			for (int e = 0; e < 2; e++)
 			{
-				float v = m[a][0] * p[0] + m[a][1] * p[1] + m[a][2] * p[2] + m[a][3];
-				lo[a] = std::fmin(lo[a], v);
-				hi[a] = std::fmax(hi[a], v);
+				float p[3];
+				p[ax] = e ? hb[i].bbmax[ax] : hb[i].bbmin[ax];
+				p[b] = ob < 0 ? hb[i].bbmin[b] : ob > 0 ? hb[i].bbmax[b] : mid[b];
+				p[c] = oc < 0 ? hb[i].bbmin[c] : oc > 0 ? hb[i].bbmax[c] : mid[c];
+				for (int a = 0; a < 3; a++)
+					g_engfuncs.pfnWriteCoord(m[a][0] * p[0] + m[a][1] * p[1] + m[a][2] * p[2] + m[a][3]);
 			}
+			g_engfuncs.pfnWriteShort(spr);
+			g_engfuncs.pfnWriteByte(0); g_engfuncs.pfnWriteByte(0); // start frame, framerate
+			g_engfuncs.pfnWriteByte(2); // life, 0.1s units; refresh is 0.1s so a beam is replaced before it expires
+			g_engfuncs.pfnWriteByte(width); // 0.1 unit
+			g_engfuncs.pfnWriteByte(0); // noise
+			g_engfuncs.pfnWriteByte(r); g_engfuncs.pfnWriteByte(g); g_engfuncs.pfnWriteByte(bl);
+			g_engfuncs.pfnWriteByte(200); g_engfuncs.pfnWriteByte(0); // brightness, scroll speed
+			g_engfuncs.pfnMessageEnd();
+		};
+		edge(0, 0, (int)clamp<float>(thick * 5.f, 1.f, 255.f), head ? 255 : 0, head ? 0 : 255, 0); // centre line
+		if (phbf_developer->value >= 4) // level 4: two opposite edges of the real (rotated, true-size) box, yellow; ~3x the data of level 3
+		{
+			edge(-1, -1, 3, 255, 255, 0);
+			edge(1, 1, 3, 255, 255, 0);
 		}
-		g_engfuncs.pfnMessageBegin(MSG_ONE, SVC_TEMPENTITY, nullptr, g_hbfShooter);
-		g_engfuncs.pfnWriteByte(TE_BOX);
-		for (int a = 0; a < 3; a++) g_engfuncs.pfnWriteCoord(lo[a]);
-		for (int a = 0; a < 3; a++) g_engfuncs.pfnWriteCoord(hi[a]);
-		g_engfuncs.pfnWriteShort(2);
-		g_engfuncs.pfnWriteByte(255); g_engfuncs.pfnWriteByte(255); g_engfuncs.pfnWriteByte(0);
-		g_engfuncs.pfnMessageEnd();
 	}
 }
 
