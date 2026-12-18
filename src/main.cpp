@@ -115,8 +115,8 @@ void HBF_CheckBones(int player, const int* chain, int n)
 
 // level 3: every 0.1s send ONE target's hitboxes to the viewer as TE_BEAMPOINTS "bones": the target nearest the crosshair,
 // or the one picked with hbf_developer_player. One beam per hitbox along its longest axis, thickness = its cross-section, head red.
-// The pose is the one the viewer's client is displaying right now (last sent packet), NOT the rewound pose a shot tests,
-// so the beams must sit on the model even while it moves. hbf_developer 4 adds two edges of each true-size rotated box. A shot that registers outside them is a real desync.
+// The pose is the one a shot tests (last frame the viewer acknowledged), so a moving target's model runs ahead of the lines by about the ping.
+// If "Enemy:" shows with the crosshair on the model, the real hitbox is there whatever the lines say. hbf_developer 4 adds two edges of each true-size rotated box. A shot that registers outside them is a real desync.
 // ponytail: a thick line instead of the 12-edge OBB wireframe (~6KB per refresh over the reliable channel); the box's orientation is still exact, only the cross-section is a round-ish ribbon.
 extern studiohdr_t* g_pstudiohdr;
 edict_t* g_hbfShooter; // set in PlayerPreThink, cleared in PlayerPostThinkPost
@@ -340,7 +340,7 @@ void (PlayerPreThinkPre)(edict_t* pEntity)
 #endif
 	}
 
-	// level 3: pose the client is displaying (last sent packet) for the target nearest the crosshair; see HBF_DrawHitboxes
+	// level 3: acked-frame (shot) pose for the target nearest the crosshair; see HBF_DrawHitboxes
 	if (!nofind && phbf_developer && phbf_developer->value >= 3)
 	{
 		Vector fwd, eye = pEntity->v.origin + pEntity->v.view_ofs;
@@ -361,16 +361,12 @@ void (PlayerPreThinkPre)(edict_t* pEntity)
 				bestdot = dot;
 			}
 		}
-		auto& sent = player_params_history[host_id].hist[SV_UPDATE_MASK & (_host_client->netchan.outgoing_sequence - 1)][best < 0 ? 0 : best];
-		if (best >= 0 && sent.m_clTime != 0.0f)
+		if (best >= 0 && player_params[best].m_clTime != 0.0f) // player_params[] already holds the acked-frame pose set above = exactly what a shot tests
 		{
 			auto tc = api->GetClient(best);
-			auto saved = player_params[best];
-			player_params[best] = sent;
 			g_hbfDrawNow = true;
 			CS_StudioSetupBones(api->GetModel(tc->edict->v.modelindex), 0, 0, tc->edict->v.angles, tc->edict->v.origin, tc->edict->v.controller, tc->edict->v.blending, -1, tc->edict);
 			g_hbfDrawNow = false;
-			player_params[best] = saved;
 		}
 	}
 	RETURN_META(MRES_IGNORED);
@@ -1095,10 +1091,11 @@ void ProcessAnimParams(int id, int host_id, player_anim_params_s& params, player
 // hbf_developer 1+: log every bullet of a human shooter against the pose the engine rewound the targets to (this is what the shot really tests):
 // HIT = player + hitgroup; MISS = the nearest player the ray passed within 80 units of, and by how much it missed his origin (horizontal / vertical).
 // Stand hull origin is mid-body: +-36 up/down standing, +-18 ducking, so "up 30" is a head-height miss.
-// ponytail: a "bullet" = any player trace longer than 1000 units (FireBullets uses the weapon range, >= 2000); nothing else in ReGameDLL traces that far from a player.
+// ponytail: a "bullet" = any trace longer than 1000 units while the shooter holds attack; the status-bar trace of a firing player is logged too (harmless extra line).
 void HBF_TraceLinePost(const float* v1, const float* v2, int, edict_t* skip, TraceResult* tr)
 {
-	if (!g_hbfShooter || skip != g_hbfShooter || (skip->v.flags & FL_FAKECLIENT) || !HBF_Dev(1, ENTINDEX(skip) - 1))
+	// IN_ATTACK: the "Enemy:" status bar fires a 2048-unit trace every ~0.2s from every player; without this it floods the log
+	if (!g_hbfShooter || skip != g_hbfShooter || !(skip->v.button & IN_ATTACK) || (skip->v.flags & FL_FAKECLIENT) || !HBF_Dev(1, ENTINDEX(skip) - 1))
 		RETURN_META(MRES_IGNORED);
 	const int sid = ENTINDEX(skip) - 1, maxc = api->GetMaxClients();
 	float d[3] = { v2[0] - v1[0], v2[1] - v1[1], v2[2] - v1[2] };
