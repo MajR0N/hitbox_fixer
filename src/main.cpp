@@ -1232,6 +1232,12 @@ void HBF_TraceLinePost(const float* v1, const float* v2, int, edict_t* skip, Tra
 	HBF_LOG(1, sid, "shot %s p%d dist %.0f ray-vs-origin: side %.1f up %.1f | target speed %.0f %s | hitboxes %d cache %.0f",
 		hit == target ? "HIT" : "MISS near", target, along, sqrtf(off[0] * off[0] + off[1] * off[1]), off[2],
 		te->v.velocity.Length(), (te->v.flags & FL_DUCKING) ? "ducking" : "standing", th ? th->numhitboxes : -1, r_cachestudio ? r_cachestudio->value : -1.f);
+	{
+		// snapshot staleness: age = shot time - time of the acked packet the pose came from, lag = packets in flight, cmd = this move's msec
+		auto sc = api->GetClient(sid);
+		HBF_LOG(1, sid, "  ack age %.0fms lag %d pkts cmd %dms", (gpGlobals->time - player_params[target - 1].m_clTime) * 1000.f,
+			sc->netchan.outgoing_sequence - sc->netchan.incoming_acknowledged, (int)sc->lastcmd.msec);
+	}
 	if (hit == target)
 		HBF_LOG(1, sid, "  hitgroup %d", tr->iHitgroup);
 	if (te->v.modelindex && !nofind)
