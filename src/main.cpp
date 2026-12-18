@@ -17,9 +17,15 @@ cvar_t* phbf_developer;
 cvar_t hbf_developer_player = { "hbf_developer_player", "0", FCVAR_SERVER, 0.0f, NULL };
 cvar_t* phbf_developer_player;
 
-// 1 (default, matched the real client in tests) = standing legs always follow the aim (skip the 5..90 degree "planted" latch); 0 = original latch
-cvar_t hbf_gait_track = { "hbf_gait_track", "1", FCVAR_SERVER, 0.0f, NULL };
+// 1 = standing legs always follow the aim (skip the 5..90 degree "planted" latch); 0 (default) = the client's latch, replayed per viewer frame time.
+// Default was 1; a 100 fps client froze its legs while the server tracked them, so the hitboxes led the model on every turn.
+cvar_t hbf_gait_track = { "hbf_gait_track", "0", FCVAR_SERVER, 0.0f, NULL };
 cvar_t* phbf_gait_track;
+// Tuning aid: vertical shift (units) of a standing / ducking player's server pose. Set with hbf_developer 4 until the boxes sit on the model, then report the value.
+cvar_t hbf_zoff_stand = { "hbf_zoff_stand", "0", FCVAR_SERVER, 0.0f, NULL };
+cvar_t hbf_zoff_duck = { "hbf_zoff_duck", "0", FCVAR_SERVER, 0.0f, NULL };
+cvar_t* phbf_zoff_stand;
+cvar_t* phbf_zoff_duck;
 cvar_t* r_cachestudio; // ReHLDS hull cache, see StartFramePost
 char g_ExecConfigCmd[MAX_PATH];
 std::unique_ptr<players_api> api;
@@ -1122,11 +1128,12 @@ void ProcessAnimParams(int id, int host_id, player_anim_params_s& params, player
 		if (gpGlobals->time >= nd)
 		{
 			nd = gpGlobals->time + 0.5;
-			HBF_LOG(2, id, "host %d seq %d gait %d gaityaw %.1f yaw %.1f state %.1f blend %d/%d frac %.2f dt %.3f moved %.2f lerp %dms vel %.0f",
+			HBF_LOG(2, id, "host %d seq %d gait %d gaityaw %.1f yaw %.1f state %.1f blend %d/%d frac %.2f dt %.3f moved %.2f lerp %dms vel %.0f | z %.1f %s gaitframe %.1f",
 				host_id, params.sequence, params.gaitsequence, params.gaityaw, params.final_angles.y, state->angles.y, // state = raw yaw of this packet; yaw != state while standing = stale history
 				params.blending[0], params.blending[1], frac, params.m_clTime - params.m_clOldTime,
 				(params.final_origin - state->origin).Length(),
-				host_id ? (int)api->GetClient(host_id - 1)->lastcmd.lerp_msec : 0, state->velocity.Length()); // moved/vel*1000 = effective delay in ms
+				host_id ? (int)api->GetClient(host_id - 1)->lastcmd.lerp_msec : 0, state->velocity.Length(), // moved/vel*1000 = effective delay in ms
+				params.final_origin.z, (INDEXENT(id + 1)->v.flags & FL_DUCKING) ? "duck" : "stand", params.gaitframe);
 		}
 	}
 }
@@ -1422,6 +1429,10 @@ bool OnMetaAttach()
 	CVAR_REGISTER(&hbf_developer_player);
 	CVAR_REGISTER(&hbf_gait_track);
 	phbf_gait_track = CVAR_GET_POINTER(hbf_gait_track.name);
+	CVAR_REGISTER(&hbf_zoff_stand);
+	phbf_zoff_stand = CVAR_GET_POINTER(hbf_zoff_stand.name);
+	CVAR_REGISTER(&hbf_zoff_duck);
+	phbf_zoff_duck = CVAR_GET_POINTER(hbf_zoff_duck.name);
 	phbf_developer_player = CVAR_GET_POINTER(hbf_developer_player.name);
 
 	HF_Init_Config();

@@ -63,6 +63,8 @@ extern int	(AddToFullPackPost)(struct entity_state_s* state, int e, edict_t* ent
 extern void (PutInServer)	(edict_t* pEntity);
 extern sv_blending_interface_s orig_interface;
 extern cvar_t* phf_hitbox_fix;
+extern cvar_t* phbf_zoff_stand;
+extern cvar_t* phbf_zoff_duck;
 void UTIL_ServerPrint(const char* fmt, ...);
 
 enum GameType_e

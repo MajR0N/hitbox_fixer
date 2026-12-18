@@ -1177,6 +1177,14 @@ void EXT_FUNC CS_StudioSetupBones(model_t* pModel, float frame, int sequence, co
 		temp_angles = Vector(angles[0], angles[1], angles[2]);
 		player = SetupNonPlayerParams(frame, sequence, pcontroller, pblending, pEdict);
 	}
+	vec3_t zorigin; // ponytail: tuning aid (hbf_zoff_*), current stance only, drop once the real offset is known
+	if (player >= 0 && player < MAX_CLIENTS)
+	{
+		zorigin[0] = origin[0];
+		zorigin[1] = origin[1];
+		zorigin[2] = origin[2] + ((pEdict->v.flags & FL_DUCKING) ? phbf_zoff_duck : phbf_zoff_stand)->value;
+		origin = zorigin;
+	}
 	g_pstudiohdr = (studiohdr_t*)IEngineStudio.Mod_Extradata(pModel);
 
 	if (!g_pstudiohdr)
