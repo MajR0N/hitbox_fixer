@@ -26,6 +26,9 @@ cvar_t hbf_zoff_stand = { "hbf_zoff_stand", "0", FCVAR_SERVER, 0.0f, NULL };
 cvar_t hbf_zoff_duck = { "hbf_zoff_duck", "0", FCVAR_SERVER, 0.0f, NULL };
 cvar_t* phbf_zoff_stand;
 cvar_t* phbf_zoff_duck;
+// 1 = experimental: pose of a shot is taken at the engine's own rewind time (acked packet time - max(lerp, update interval)), interpolated between the two packets around it; 0 = pose of the acked packet
+cvar_t hbf_unlag_pose = { "hbf_unlag_pose", "0", FCVAR_SERVER, 0.0f, NULL };
+cvar_t* phbf_unlag_pose;
 cvar_t* r_cachestudio; // ReHLDS hull cache, see StartFramePost
 char g_ExecConfigCmd[MAX_PATH];
 std::unique_ptr<players_api> api;
@@ -297,6 +300,42 @@ void (StartFramePost)()
 	}	
 	RETURN_META(MRES_IGNORED);
 }
+// hbf_unlag_pose 1: same rewind time the engine uses for the target origin (SV_GetUnlagTargetTime), but on the per-viewer pose history.
+// ponytail: engine time is per packet, not per move; per-move needs the move's offset inside the packet.
+static void HBF_PoseAtUnlagTime(client_t* hc, int host_id, int target, size_t ackidx)
+{
+	auto& ack = player_params_history[host_id].hist[ackidx][target];
+	player_params[target] = ack;
+	double lerp = clamp<float>(hc->lastcmd.lerp_msec * 0.001f, 0.0f, 0.1f);
+	double interp = hc->next_messageinterval > lerp ? hc->next_messageinterval : lerp;
+	// engine: realtime - latency - interp, with latency = ack ping - half the last move; pose entries sit at senttime - lerp
+	double want = hc->frames[ackidx].senttime + hc->lastcmd.msec * 0.0005 - interp + lerp;
+	int newer = -1, older = -1;
+	for (int i = 1; i < SV_UPDATE_BACKUP - 1; i++)
+	{
+		int idx = (hc->netchan.outgoing_sequence - i) & SV_UPDATE_MASK;
+		if (player_params_history[host_id].hist[idx][target].m_clTime == 0.0f)
+			return; // gap in the history: keep the acked pose
+		if (hc->frames[idx].senttime <= want)
+		{
+			older = idx;
+			if (newer < 0)
+				newer = idx;
+			break;
+		}
+		newer = idx;
+	}
+	if (older < 0)
+		return;
+	auto& po = player_params_history[host_id].hist[older][target];
+	auto& pn = player_params_history[host_id].hist[newer][target];
+	double span = hc->frames[newer].senttime - hc->frames[older].senttime;
+	float f = span > 0.0 ? clamp<float>((want - hc->frames[older].senttime) / span, 0.0f, 1.0f) : 1.0f;
+	player_params[target] = f >= 0.5f ? pn : po;
+	if ((pn.final_origin - po.final_origin).Length() < 128.0f) // engine: more than 128 on an axis is a teleport, do not blend
+		player_params[target].final_origin = po.final_origin + (pn.final_origin - po.final_origin) * f;
+}
+
 void (PlayerPreThinkPre)(edict_t* pEntity)
 {
 	auto host_id = ENTINDEX(pEntity);
@@ -352,7 +391,10 @@ void (PlayerPreThinkPre)(edict_t* pEntity)
 		if (cl == _host_client || !cl->active)
 			continue;
 
-		player_params[state->number - 1] = player_params_history[host_id].hist[frame_index][state->number - 1];		
+		if (phbf_unlag_pose && phbf_unlag_pose->value)
+			HBF_PoseAtUnlagTime(_host_client, host_id, state->number - 1, frame_index);
+		else
+			player_params[state->number - 1] = player_params_history[host_id].hist[frame_index][state->number - 1];		
 #ifdef DEBUG
 		static bool Init = false;
 		if (!Init)
@@ -1439,6 +1481,8 @@ bool OnMetaAttach()
 	phbf_zoff_stand = CVAR_GET_POINTER(hbf_zoff_stand.name);
 	CVAR_REGISTER(&hbf_zoff_duck);
 	phbf_zoff_duck = CVAR_GET_POINTER(hbf_zoff_duck.name);
+	CVAR_REGISTER(&hbf_unlag_pose);
+	phbf_unlag_pose = CVAR_GET_POINTER(hbf_unlag_pose.name);
 	phbf_developer_player = CVAR_GET_POINTER(hbf_developer_player.name);
 
 	HF_Init_Config();
