@@ -1038,8 +1038,8 @@ void ProcessAnimParams(int id, int host_id, player_anim_params_s& params, player
 		if (gpGlobals->time >= nd)
 		{
 			nd = gpGlobals->time + 0.5;
-			HBF_LOG(2, id, "host %d seq %d gait %d gaityaw %.1f yaw %.1f blend %d/%d frac %.2f dt %.3f moved %.2f lerp %dms vel %.0f",
-				host_id, params.sequence, params.gaitsequence, params.gaityaw, params.final_angles.y,
+			HBF_LOG(2, id, "host %d seq %d gait %d gaityaw %.1f yaw %.1f state %.1f blend %d/%d frac %.2f dt %.3f moved %.2f lerp %dms vel %.0f",
+				host_id, params.sequence, params.gaitsequence, params.gaityaw, params.final_angles.y, state->angles.y, // state = raw yaw of this packet; yaw != state while standing = stale history
 				params.blending[0], params.blending[1], frac, params.m_clTime - params.m_clOldTime,
 				(params.final_origin - state->origin).Length(),
 				host_id ? (int)api->GetClient(host_id - 1)->lastcmd.lerp_msec : 0, state->velocity.Length()); // moved/vel*1000 = effective delay in ms
@@ -1072,7 +1072,8 @@ int	(AddToFullPackPost)(struct entity_state_s* state, int e, edict_t* ent, edict
 	int i;
 	auto host_id = ENTINDEX(host);
 	auto _host_client = api->GetClient(host_id-1);
-	if (!player || ent == host)
+	// orig ret 0 = entity culled (PVS/invisible): `state` is then leftover memory, never this player's pose. Feeding it to the gait/history poisons legs yaw.
+	if (!player || ent == host || !META_RESULT_ORIG_RET(int))
 	{
 		RETURN_META_VALUE(MRES_IGNORED, 0);
 	}
