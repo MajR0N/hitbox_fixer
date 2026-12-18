@@ -109,7 +109,7 @@ void HBF_CheckBones(int player, const int* chain, int n)
 				}
 }
 
-// level 3: while a lag-compensated shooter holds fire, send every hitbox of the target to them as a green TE_BOX (1s).
+// level 3: every 0.2s send every hitbox of each (filtered) target to the lag-compensated viewer as a green TE_BOX (0.3s).
 // This is the exact pose the hit test uses, so compare it with the model you see.
 // ponytail: boxes are world-axis AABBs of the rotated hitboxes (slightly bigger than the real ones); TE_BOX is unreliable, so all-players mode can drop boxes -> use hbf_developer_player.
 extern studiohdr_t* g_pstudiohdr;
@@ -117,10 +117,10 @@ edict_t* g_hbfShooter; // set in PlayerPreThink, cleared in PlayerPostThinkPost
 void HBF_DrawHitboxes(int player, int bonesComputed)
 {
 	static double next[MAX_CLIENTS];
-	if (player < 0 || player >= MAX_CLIENTS || !g_hbfShooter || nofind || !(g_hbfShooter->v.button & IN_ATTACK) ||
+	if (player < 0 || player >= MAX_CLIENTS || !g_hbfShooter || nofind || (g_hbfShooter->v.flags & FL_FAKECLIENT) ||
 		!HBF_Dev(3, player) || gpGlobals->time < next[player] || !g_pstudiohdr || bonesComputed != g_pstudiohdr->numbones)
 		return; // bonesComputed != numbones: partial chain, other bones are stale
-	next[player] = gpGlobals->time + 0.5;
+	next[player] = gpGlobals->time + 0.2;
 	auto hb = (const mstudiobbox_t*)((const byte*)g_pstudiohdr + g_pstudiohdr->hitboxindex);
 	for (int i = 0; i < g_pstudiohdr->numhitboxes; i++)
 	{
@@ -142,7 +142,7 @@ void HBF_DrawHitboxes(int player, int bonesComputed)
 		g_engfuncs.pfnWriteByte(TE_BOX);
 		for (int a = 0; a < 3; a++) g_engfuncs.pfnWriteCoord(lo[a]);
 		for (int a = 0; a < 3; a++) g_engfuncs.pfnWriteCoord(hi[a]);
-		g_engfuncs.pfnWriteShort(10); // life, 0.1s units
+		g_engfuncs.pfnWriteShort(3); // life, 0.1s units
 		g_engfuncs.pfnWriteByte(0); g_engfuncs.pfnWriteByte(255); g_engfuncs.pfnWriteByte(0);
 		g_engfuncs.pfnMessageEnd();
 	}
@@ -237,7 +237,10 @@ void (PlayerPreThinkPre)(edict_t* pEntity)
 	nofind = 1;
 	g_hbfShooter = pEntity;
 	if (_host_client->fakeclient)
+	{
+		nofind = 0; // bots have no acked frames to rewind to: fixed bones at the current server pose, not vanilla
 		RETURN_META(MRES_IGNORED);
+	}
 
 	if (!MDLL_AllowLagCompensation() || sv_unlag->value == 0.0f || !_host_client->lw || !_host_client->lc)
 	{
@@ -303,6 +306,15 @@ void (PlayerPreThinkPre)(edict_t* pEntity)
 #endif
 #endif
 	}
+
+	// level 3: build the target bones now (same pose a shot would test); HBF_DrawHitboxes runs at the end of the bone setup
+	if (!nofind && phbf_developer && phbf_developer->value >= 3)
+		for (int t = 0; t < api->GetMaxClients(); t++)
+		{
+			auto tc = api->GetClient(t);
+			if (tc != _host_client && tc->active && tc->edict->v.modelindex && HBF_Dev(3, t))
+				CS_StudioSetupBones(api->GetModel(tc->edict->v.modelindex), 0, 0, tc->edict->v.angles, tc->edict->v.origin, tc->edict->v.controller, tc->edict->v.blending, -1, tc->edict);
+		}
 	RETURN_META(MRES_IGNORED);
 }
 
