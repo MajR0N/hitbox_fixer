@@ -26,9 +26,13 @@ cvar_t hbf_zoff_stand = { "hbf_zoff_stand", "0", FCVAR_SERVER, 0.0f, NULL };
 cvar_t hbf_zoff_duck = { "hbf_zoff_duck", "0", FCVAR_SERVER, 0.0f, NULL };
 cvar_t* phbf_zoff_stand;
 cvar_t* phbf_zoff_duck;
-// 1 = experimental: pose of a shot is taken at the engine's own rewind time (acked packet time - max(lerp, update interval)), interpolated between the two packets around it; 0 = pose of the acked packet
+// Degrees of torso twist at which standing legs start to follow (client: 90). Server legs turning before the model's = raise it, after = lower it.
+cvar_t hbf_gait_thresh = { "hbf_gait_thresh", "90", FCVAR_SERVER, 0.0f, NULL };
+cvar_t* phbf_gait_thresh;
+// 2 = same, shifted back per move by the time of the moves that follow it in the packet. 1 = experimental: pose of a shot is taken at the engine's own rewind time (acked packet time - max(lerp, update interval)), interpolated between the two packets around it; 0 = pose of the acked packet
 cvar_t hbf_unlag_pose = { "hbf_unlag_pose", "0", FCVAR_SERVER, 0.0f, NULL };
 cvar_t* phbf_unlag_pose;
+double g_svNow; // server time at the end of the move packet being run: StartFrame time + this and next frame, see HBF_PoseAtUnlagTime
 cvar_t* r_cachestudio; // ReHLDS hull cache, see StartFramePost
 char g_ExecConfigCmd[MAX_PATH];
 std::unique_ptr<players_api> api;
@@ -256,13 +260,16 @@ void TestFunc(uint32_t host_id, float t, float frac, uintptr_t sequence)
 #endif
 void (StartFramePost)()
 {
+	g_svNow = gpGlobals->time + 2.0 * gpGlobals->frametime; // ponytail: assumes the next frame lasts like this one; a few ms of error
 	// The engine caches hitbox hulls keyed on the edict's origin/angles/sequence/frame/blending, not on our pose (gait, acked frame, per viewer):
 	// a still target keeps the first pose computed for ANY shooter. Re-asserted every frame in case a config turns it back on.
 	if (!r_cachestudio)
 		r_cachestudio = g_engfuncs.pfnCVarGetPointer("r_cachestudio");
 	static bool said;
 	if (!said && (said = true))
-		UTIL_ServerPrint("[HBF] r_cachestudio %s\n", r_cachestudio ? "found: forced to 0" : "NOT FOUND: engine hull cache stays ON, shots test stale poses");
+		UTIL_ServerPrint("[HBF] build " __DATE__ " " __TIME__ " | r_cachestudio %s | sv_maxupdaterate %.0f sv_minupdaterate %.0f sv_maxunlag %.2f\n",
+			r_cachestudio ? "found: forced to 0" : "NOT FOUND: engine hull cache stays ON, shots test stale poses",
+			g_engfuncs.pfnCVarGetFloat("sv_maxupdaterate"), g_engfuncs.pfnCVarGetFloat("sv_minupdaterate"), g_engfuncs.pfnCVarGetFloat("sv_maxunlag"));
 	if (r_cachestudio && r_cachestudio->value != 0.0f)
 		g_engfuncs.pfnCvar_DirectSet(r_cachestudio, "0");
 	if (g_gsMask)
@@ -310,6 +317,9 @@ static void HBF_PoseAtUnlagTime(client_t* hc, int host_id, int target, size_t ac
 	double interp = hc->next_messageinterval > lerp ? hc->next_messageinterval : lerp;
 	// engine: realtime - latency - interp, with latency = ack ping - half the last move; pose entries sit at senttime - lerp
 	double want = hc->frames[ackidx].senttime + hc->lastcmd.msec * 0.0005 - interp + lerp;
+	// engine: svtimebase(start of packet) = now - sum(msec of the packet), advanced per move, so now - svtimebase = msec of the moves still to run
+	if (phbf_unlag_pose->value >= 2.0f)
+		want -= clamp<double>(g_svNow - hc->svtimebase, 0.0, 0.1);
 	int newer = -1, older = -1;
 	for (int i = 1; i < SV_UPDATE_BACKUP - 1; i++)
 	{
@@ -533,7 +543,7 @@ void StudioEstimateGait(player_anim_params_s& params)
 			if (flYaw > -5.0 && flYaw < 5.0)
 				params.m_flYawModifier = 0.05;
 
-			if (flYaw < -90.0 || flYaw > 90.0)
+			if (flYaw < -phbf_gait_thresh->value || flYaw > phbf_gait_thresh->value)
 				params.m_flYawModifier = 3.5;
 
 			if (phbf_gait_track && phbf_gait_track->value)
@@ -1277,8 +1287,13 @@ void HBF_TraceLinePost(const float* v1, const float* v2, int, edict_t* skip, Tra
 	{
 		// snapshot staleness: age = shot time - time of the acked packet the pose came from, lag = packets in flight, cmd = this move's msec
 		auto sc = api->GetClient(sid);
-		HBF_LOG(1, sid, "  ack age %.0fms lag %d pkts cmd %dms", (gpGlobals->time - player_params[target - 1].m_clTime) * 1000.f,
-			sc->netchan.outgoing_sequence - sc->netchan.incoming_acknowledged, (int)sc->lastcmd.msec);
+		HBF_LOG(1, sid, "  ack age %.0fms lag %d pkts cmd %dms rest %.0fms | target seq %d frame %.2f gait %d gaitframe %.2f", (gpGlobals->time - player_params[target - 1].m_clTime) * 1000.f,
+			sc->netchan.outgoing_sequence - sc->netchan.incoming_acknowledged, (int)sc->lastcmd.msec, (g_svNow - sc->svtimebase) * 1000.0,
+			player_params[target - 1].sequence, player_params[target - 1].f, player_params[target - 1].gaitsequence, player_params[target - 1].gaitframe); // rest = msec of moves still to run in this packet: must be 0..~100
+		char* ui = g_engfuncs.pfnGetInfoKeyBuffer(sc->edict);
+		HBF_LOG(1, sid, "  shooter updaterate %s interp %s rate %s lw %s lc %s unlag_pose %.0f", g_engfuncs.pfnInfoKeyValue(ui, "cl_updaterate"),
+			g_engfuncs.pfnInfoKeyValue(ui, "ex_interp"), g_engfuncs.pfnInfoKeyValue(ui, "rate"), g_engfuncs.pfnInfoKeyValue(ui, "cl_lw"),
+			g_engfuncs.pfnInfoKeyValue(ui, "cl_lc"), phbf_unlag_pose ? phbf_unlag_pose->value : -1.f);
 	}
 	if (hit == target)
 		HBF_LOG(1, sid, "  hitgroup %d", tr->iHitgroup);
@@ -1481,6 +1496,8 @@ bool OnMetaAttach()
 	phbf_zoff_stand = CVAR_GET_POINTER(hbf_zoff_stand.name);
 	CVAR_REGISTER(&hbf_zoff_duck);
 	phbf_zoff_duck = CVAR_GET_POINTER(hbf_zoff_duck.name);
+	CVAR_REGISTER(&hbf_gait_thresh);
+	phbf_gait_thresh = CVAR_GET_POINTER(hbf_gait_thresh.name);
 	CVAR_REGISTER(&hbf_unlag_pose);
 	phbf_unlag_pose = CVAR_GET_POINTER(hbf_unlag_pose.name);
 	phbf_developer_player = CVAR_GET_POINTER(hbf_developer_player.name);
