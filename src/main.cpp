@@ -26,6 +26,11 @@ cvar_t hbf_zoff_stand = { "hbf_zoff_stand", "0", FCVAR_SERVER, 0.0f, NULL };
 cvar_t hbf_zoff_duck = { "hbf_zoff_duck", "0", FCVAR_SERVER, 0.0f, NULL };
 cvar_t* phbf_zoff_stand;
 cvar_t* phbf_zoff_duck;
+// "forward right up" shift in units (body frame) of the head / leg hitboxes, see HBF_ApplyBoxOffsets
+cvar_t hbf_off_head = { "hbf_off_head", "0 0 0", FCVAR_SERVER, 0.0f, NULL };
+cvar_t hbf_off_leg = { "hbf_off_leg", "0 0 0", FCVAR_SERVER, 0.0f, NULL };
+cvar_t* phbf_off_head;
+cvar_t* phbf_off_leg;
 // Degrees of torso twist at which standing legs start to follow. Tuned live on a real client: measured on the live server: above this value the model leads, below it the hitbox leads (the code's 90 plus our ~8 deg of yaw lag).
 // Server legs turning before the model's = raise it, after = lower it.
 cvar_t hbf_gait_thresh = { "hbf_gait_thresh", "97.0805597", FCVAR_SERVER, 0.0f, NULL };
@@ -35,6 +40,12 @@ cvar_t hbf_gait_fast = { "hbf_gait_fast", "3.5", FCVAR_SERVER, 0.0f, NULL };
 cvar_t hbf_gait_slow = { "hbf_gait_slow", "0.05", FCVAR_SERVER, 0.0f, NULL };
 cvar_t* phbf_gait_fast;
 cvar_t* phbf_gait_slow;
+// 1 (default) = a crouching target's legs always follow the torso (no planted phase); 0 = same latch as standing. Seen on a real client: the latch ruins crouch hitboxes.
+cvar_t hbf_gait_duck = { "hbf_gait_duck", "1", FCVAR_SERVER, 0.0f, NULL };
+cvar_t* phbf_gait_duck;
+// 1 (default) = a target that was moving starts "following" when it stops (legs catch up to the view); 0 = keeps the latch it had before moving. Seen on a real client after strafing.
+cvar_t hbf_gait_move = { "hbf_gait_move", "1", FCVAR_SERVER, 0.0f, NULL };
+cvar_t* phbf_gait_move;
 // 2 = same, shifted back per move by the time of the moves that follow it in the packet. 1 = experimental: pose of a shot is taken at the engine's own rewind time (acked packet time - max(lerp, update interval)), interpolated between the two packets around it; 0 = pose of the acked packet
 cvar_t hbf_unlag_pose = { "hbf_unlag_pose", "0", FCVAR_SERVER, 0.0f, NULL };
 cvar_t* phbf_unlag_pose;
@@ -552,7 +563,7 @@ void StudioEstimateGait(player_anim_params_s& params)
 			if (flYaw < -phbf_gait_thresh->value || flYaw > phbf_gait_thresh->value)
 				params.m_flYawModifier = phbf_gait_fast->value;
 
-			if (phbf_gait_track && phbf_gait_track->value)
+			if ((phbf_gait_track && phbf_gait_track->value) || (phbf_gait_duck->value && params.gaitsequence == 2)) // gaitsequence 2 = crouch idle
 				params.m_flYawModifier = phbf_gait_fast->value;
 
 			if (dt < 0.25)
@@ -571,6 +582,8 @@ void StudioEstimateGait(player_anim_params_s& params)
 	else
 	{
 		params.gaityaw = (atan2(est_velocity.y, est_velocity.x) * (180 / M_PI));
+		if (phbf_gait_move->value) // after moving the legs turn to the view when the target stops: a strafe leaves ~90 deg, below hbf_gait_thresh, so the latch alone keeps them planted
+			params.m_flYawModifier = phbf_gait_fast->value;
 
 		if (params.gaityaw > 180)
 			params.gaityaw = 180;
@@ -1186,12 +1199,13 @@ void ProcessAnimParams(int id, int host_id, player_anim_params_s& params, player
 		if (gpGlobals->time >= nd)
 		{
 			nd = gpGlobals->time + 0.5;
-			HBF_LOG(2, id, "host %d seq %d gait %d gaityaw %.1f yaw %.1f state %.1f blend %d/%d frac %.2f dt %.3f moved %.2f lerp %dms vel %.0f | z %.1f %s gaitframe %.1f",
+			HBF_LOG(2, id, "host %d seq %d gait %d gaityaw %.1f yaw %.1f state %.1f blend %d/%d frac %.2f dt %.3f moved %.2f lerp %dms vel %.0f | z %.1f %s gaitframe %.1f mod %.2f twist %.1f",
 				host_id, params.sequence, params.gaitsequence, params.gaityaw, params.final_angles.y, state->angles.y, // state = raw yaw of this packet; yaw != state while standing = stale history
 				params.blending[0], params.blending[1], frac, params.m_clTime - params.m_clOldTime,
 				(params.final_origin - state->origin).Length(),
 				host_id ? (int)api->GetClient(host_id - 1)->lastcmd.lerp_msec : 0, state->velocity.Length(), // moved/vel*1000 = effective delay in ms
-				params.final_origin.z, (INDEXENT(id + 1)->v.flags & FL_DUCKING) ? "duck" : "stand", params.gaitframe);
+				params.final_origin.z, (INDEXENT(id + 1)->v.flags & FL_DUCKING) ? "duck" : "stand", params.gaitframe,
+				params.m_flYawModifier, remainderf(state->angles.y - params.gaityaw, 360.0f)); // mod 0.05 = legs planted, 3.5 = legs following; twist = torso vs legs
 		}
 	}
 }
@@ -1500,10 +1514,18 @@ bool OnMetaAttach()
 	phbf_gait_track = CVAR_GET_POINTER(hbf_gait_track.name);
 	CVAR_REGISTER(&hbf_zoff_stand);
 	phbf_zoff_stand = CVAR_GET_POINTER(hbf_zoff_stand.name);
+	CVAR_REGISTER(&hbf_off_head);
+	phbf_off_head = CVAR_GET_POINTER(hbf_off_head.name);
+	CVAR_REGISTER(&hbf_off_leg);
+	phbf_off_leg = CVAR_GET_POINTER(hbf_off_leg.name);
 	CVAR_REGISTER(&hbf_zoff_duck);
 	phbf_zoff_duck = CVAR_GET_POINTER(hbf_zoff_duck.name);
 	CVAR_REGISTER(&hbf_gait_fast);
 	phbf_gait_fast = CVAR_GET_POINTER(hbf_gait_fast.name);
+	CVAR_REGISTER(&hbf_gait_move);
+	phbf_gait_move = CVAR_GET_POINTER(hbf_gait_move.name);
+	CVAR_REGISTER(&hbf_gait_duck);
+	phbf_gait_duck = CVAR_GET_POINTER(hbf_gait_duck.name);
 	CVAR_REGISTER(&hbf_gait_slow);
 	phbf_gait_slow = CVAR_GET_POINTER(hbf_gait_slow.name);
 	CVAR_REGISTER(&hbf_gait_thresh);

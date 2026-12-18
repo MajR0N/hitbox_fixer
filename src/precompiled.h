@@ -65,6 +65,8 @@ extern sv_blending_interface_s orig_interface;
 extern cvar_t* phf_hitbox_fix;
 extern cvar_t* phbf_zoff_stand;
 extern cvar_t* phbf_zoff_duck;
+extern cvar_t* phbf_off_head;
+extern cvar_t* phbf_off_leg;
 void UTIL_ServerPrint(const char* fmt, ...);
 
 enum GameType_e

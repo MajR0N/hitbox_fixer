@@ -1124,6 +1124,30 @@ void CS_StudioProcessParams(int player, player_anim_params_s& params)
 	}
 	
 }
+// hbf_off_head / hbf_off_leg = "forward right up" shift in units, body frame (root yaw), of the head / leg hitboxes: a tuning knob against the client's model.
+// ponytail: a plain shift per bone; it cannot fix a leg ROTATION error, only a constant displacement. Each bone shifts once, and its children are not moved.
+static void HBF_ApplyBoxOffsets(const vec3_t ang)
+{
+	const float yaw = ang[1] * (float)(M_PI / 180.0);
+	const float cy = cosf(yaw), sy = sinf(yaw);
+	bool done[MAXSTUDIOBONES] = {};
+	auto hb = (const mstudiobbox_t*)((const byte*)g_pstudiohdr + g_pstudiohdr->hitboxindex);
+	for (int i = 0; i < g_pstudiohdr->numhitboxes; i++)
+	{
+		const int b = hb[i].bone;
+		if (b < 0 || b >= g_pstudiohdr->numbones || done[b])
+			continue;
+		cvar_t* c = hb[i].group == 1 ? phbf_off_head : (hb[i].group == 6 || hb[i].group == 7) ? phbf_off_leg : nullptr;
+		float f = 0, r = 0, u = 0;
+		if (!c || sscanf(c->string, "%f %f %f", &f, &r, &u) != 3 || (!f && !r && !u))
+			continue;
+		done[b] = true;
+		(*g_pBoneTransform)[b][0][3] += f * cy + r * sy;
+		(*g_pBoneTransform)[b][1][3] += f * sy - r * cy;
+		(*g_pBoneTransform)[b][2][3] += u;
+	}
+}
+
 void EXT_FUNC CS_StudioSetupBones(model_t* pModel, float frame, int sequence, const vec_t* angles, const vec_t* origin, const byte* pcontroller, const byte* pblending, int iBone, const edict_t* pEdict)
 {
 	int i, j, chainlength = 0;
@@ -1493,6 +1517,8 @@ void EXT_FUNC CS_StudioSetupBones(model_t* pModel, float frame, int sequence, co
 		else
 			ConcatTransforms((*g_pBoneTransform)[pbones[j].parent], bonematrix, (*g_pBoneTransform)[j]);
 	}
+	if (player >= 0 && player < MAX_CLIENTS && chainlength == g_pstudiohdr->numbones)
+		HBF_ApplyBoxOffsets(temp_angles);
 	HBF_CheckBones(player, chain, chainlength);
 	HBF_DrawHitboxes(player, chainlength);
 }
