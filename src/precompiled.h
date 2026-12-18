@@ -57,6 +57,7 @@ extern void HL_StudioSetupBones(model_t* pModel, float frame, int sequence, cons
 extern void (PlayerPreThinkPre)(edict_t* pEntity);
 extern void (StartFramePost)(void);
 extern void (PlayerPostThinkPost)(edict_t* pEntity);
+extern void HBF_TraceLinePost(const float* v1, const float* v2, int fNoMonsters, edict_t* skip, TraceResult* tr);
 extern void (UpdateClientDataPost) (const struct edict_s* ent, int sendweapons, struct clientdata_s* cd);
 extern int	(AddToFullPackPost)(struct entity_state_s* state, int e, edict_t* ent, edict_t* host, int hostflags, int player, unsigned char* pSet);
 extern void (PutInServer)	(edict_t* pEntity);

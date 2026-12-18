@@ -205,7 +205,7 @@ enginefuncs_t meta_engfuncs_post =
 	NULL,		// pfnSetOrigin()
 	NULL,		// pfnEmitSound()
 	NULL,		// pfnEmitAmbientSound()
-	NULL,		// pfnTraceLine()
+	HBF_TraceLinePost,		// pfnTraceLine()
 	NULL,		// pfnTraceToss()
 	NULL,		// pfnTraceMonsterHull()
 	NULL,		// pfnTraceHull()

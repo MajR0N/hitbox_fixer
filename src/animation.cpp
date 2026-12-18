@@ -758,7 +758,7 @@ float StudioEstimateFrame(mstudioseqdesc_t* pseqdesc)
 	{
 		if (pseqdesc->numframes > 1)
 		{
-			f -= (int)(f / (pseqdesc->numframes - 1)) * (pseqdesc->numframes - 1);
+			f = fmod(f, pseqdesc->numframes - 1); // fmod: the (int) cast overflowed for a huge framerate*dt -> garbage frame
 		}
 
 		if (f < 0)
@@ -823,7 +823,7 @@ float HL_StudioEstimateFrame(mstudioseqdesc_t* pseqdesc)
 	if (pseqdesc->flags & STUDIO_LOOPING)
 	{
 		if (pseqdesc->numframes > 1)
-			f -= (int)(f / (pseqdesc->numframes - 1)) * (pseqdesc->numframes - 1);
+			f = fmod(f, pseqdesc->numframes - 1); // fmod: the (int) cast overflowed for a huge framerate*dt -> garbage frame
 		if (f < 0) f += (pseqdesc->numframes - 1);
 	}
 	else

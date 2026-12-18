@@ -130,8 +130,9 @@ void HBF_DrawHitboxes(int player, int bonesComputed)
 		return; // bonesComputed != numbones: partial chain, other bones are stale
 	if (!spr && !(spr = g_engfuncs.pfnModelIndex("sprites/laserbeam.spr"))) // precached by ReGameDLL
 		return;
-	next[player] = gpGlobals->time + 0.1;
-	auto hb = (const mstudiobbox_t*)((const byte*)g_pstudiohdr + g_pstudiohdr->hitboxindex);
+	const bool l4 = phbf_developer->value >= 4;
+	next[player] = gpGlobals->time + (l4 ? 0.1 : 0.05); // level 3: 20Hz + 0.1s life = lines never older than 0.1s, so a moving target doesn't drag them behind; level 4 sends 7x the data, stays 10Hz
+	auto hb =(const mstudiobbox_t*)((const byte*)g_pstudiohdr + g_pstudiohdr->hitboxindex);
 	for (int i = 0; i < g_pstudiohdr->numhitboxes; i++)
 	{
 		if (hb[i].bone < 0 || hb[i].bone >= g_pstudiohdr->numbones)
@@ -164,7 +165,7 @@ void HBF_DrawHitboxes(int player, int bonesComputed)
 			}
 			g_engfuncs.pfnWriteShort(spr);
 			g_engfuncs.pfnWriteByte(0); g_engfuncs.pfnWriteByte(0); // start frame, framerate
-			g_engfuncs.pfnWriteByte(2); // life, 0.1s units; refresh is 0.1s so a beam is replaced before it expires
+			g_engfuncs.pfnWriteByte(l4 ? 2 : 1); // life, 0.1s units: >= refresh interval, the next batch replaces it
 			g_engfuncs.pfnWriteByte(width); // 0.1 unit
 			g_engfuncs.pfnWriteByte(0); // noise
 			g_engfuncs.pfnWriteByte(r); g_engfuncs.pfnWriteByte(g); g_engfuncs.pfnWriteByte(bl);
@@ -1089,6 +1090,55 @@ void ProcessAnimParams(int id, int host_id, player_anim_params_s& params, player
 				host_id ? (int)api->GetClient(host_id - 1)->lastcmd.lerp_msec : 0, state->velocity.Length()); // moved/vel*1000 = effective delay in ms
 		}
 	}
+}
+
+// hbf_developer 1+: log every bullet of a human shooter against the pose the engine rewound the targets to (this is what the shot really tests):
+// HIT = player + hitgroup; MISS = the nearest player the ray passed within 80 units of, and by how much it missed his origin (horizontal / vertical).
+// Stand hull origin is mid-body: +-36 up/down standing, +-18 ducking, so "up 30" is a head-height miss.
+// ponytail: a "bullet" = any player trace longer than 1000 units (FireBullets uses the weapon range, >= 2000); nothing else in ReGameDLL traces that far from a player.
+void HBF_TraceLinePost(const float* v1, const float* v2, int, edict_t* skip, TraceResult* tr)
+{
+	if (!g_hbfShooter || skip != g_hbfShooter || (skip->v.flags & FL_FAKECLIENT) || !HBF_Dev(1, ENTINDEX(skip) - 1))
+		RETURN_META(MRES_IGNORED);
+	const int sid = ENTINDEX(skip) - 1, maxc = api->GetMaxClients();
+	float d[3] = { v2[0] - v1[0], v2[1] - v1[1], v2[2] - v1[2] };
+	const float len = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+	if (len < 1000.f)
+		RETURN_META(MRES_IGNORED);
+	for (float& c : d) c /= len;
+
+	int hit = tr->pHit ? ENTINDEX(tr->pHit) : 0, target = (hit >= 1 && hit <= maxc) ? hit : 0;
+	float best = 80.f, off[3] = {}, along = 0.f;
+	for (int t = 1; t <= maxc; t++)
+	{
+		auto tc = api->GetClient(t - 1);
+		if (t - 1 == sid || !tc || !tc->active || tc->edict->v.deadflag || (target && t != target))
+			continue;
+		const float* o = tc->edict->v.origin;
+		float rel[3] = { o[0] - v1[0], o[1] - v1[1], o[2] - v1[2] };
+		float a = rel[0] * d[0] + rel[1] * d[1] + rel[2] * d[2];
+		if (a <= 0.f || a > len + 64.f) // +64: a hit ends inside the target, its origin can lie just past the trace end
+			continue;
+		float p[3] = { v1[0] + d[0] * a - o[0], v1[1] + d[1] * a - o[1], v1[2] + d[2] * a - o[2] };
+		float dist = sqrtf(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+		if (target || dist < best)
+		{
+			best = dist; along = a; target = t;
+			off[0] = p[0]; off[1] = p[1]; off[2] = p[2];
+		}
+	}
+	if (!target)
+	{
+		HBF_LOG(1, sid, "shot MISS (no player within 80 units of the ray)");
+		RETURN_META(MRES_IGNORED);
+	}
+	auto te = api->GetClient(target - 1)->edict;
+	HBF_LOG(1, sid, "shot %s p%d dist %.0f ray-vs-origin: side %.1f up %.1f | target speed %.0f %s",
+		hit == target ? "HIT" : "MISS near", target, along, sqrtf(off[0] * off[0] + off[1] * off[1]), off[2],
+		te->v.velocity.Length(), (te->v.flags & FL_DUCKING) ? "ducking" : "standing");
+	if (hit == target)
+		HBF_LOG(1, sid, "  hitgroup %d", tr->iHitgroup);
+	RETURN_META(MRES_IGNORED);
 }
 
 void PlayerPostThinkPost(edict_t* pEntity)
