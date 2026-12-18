@@ -109,20 +109,23 @@ void HBF_CheckBones(int player, const int* chain, int n)
 				}
 }
 
-// level 3: every 0.2s send every hitbox of ONE target to the viewer as a green TE_BOX (0.3s): the target nearest the
-// crosshair, or the one picked with hbf_developer_player. The pose is the one the viewer's client is displaying right now
-// (last sent packet), NOT the rewound pose a shot tests, so the boxes must sit on the model even while it moves.
-// A shot that registers outside these boxes is a real desync. (Unreliable messages: ~20 boxes x several players overflow and blink.)
-// ponytail: boxes are world-axis AABBs of the rotated hitboxes (slightly bigger than the real ones); TE_BOX is unreliable, so all-players mode can drop boxes -> use hbf_developer_player.
+// level 3: every 0.1s send ONE target's hitboxes to the viewer as TE_BEAMPOINTS "bones": the target nearest the crosshair,
+// or the one picked with hbf_developer_player. One beam per hitbox along its longest axis, thickness = its cross-section, head red.
+// The pose is the one the viewer's client is displaying right now (last sent packet), NOT the rewound pose a shot tests,
+// so the beams must sit on the model even while it moves. A shot that registers outside them is a real desync.
+// ponytail: a thick line instead of the 12-edge OBB wireframe (~6KB per refresh over the reliable channel); the box's orientation is still exact, only the cross-section is a round-ish ribbon.
 extern studiohdr_t* g_pstudiohdr;
 edict_t* g_hbfShooter; // set in PlayerPreThink, cleared in PlayerPostThinkPost
 bool g_hbfDrawNow; // true only around the forced bone setup in PlayerPreThinkPre
 void HBF_DrawHitboxes(int player, int bonesComputed)
 {
 	static double next[MAX_CLIENTS];
+	static int spr;
 	if (player < 0 || player >= MAX_CLIENTS || !g_hbfDrawNow || !g_hbfShooter || nofind || (g_hbfShooter->v.flags & FL_FAKECLIENT) ||
 		!HBF_Dev(3, player) || gpGlobals->time < next[player] || !g_pstudiohdr || bonesComputed != g_pstudiohdr->numbones)
 		return; // bonesComputed != numbones: partial chain, other bones are stale
+	if (!spr && !(spr = g_engfuncs.pfnModelIndex("sprites/laserbeam.spr"))) // precached by ReGameDLL
+		return;
 	next[player] = gpGlobals->time + 0.1;
 	auto hb = (const mstudiobbox_t*)((const byte*)g_pstudiohdr + g_pstudiohdr->hitboxindex);
 	for (int i = 0; i < g_pstudiohdr->numhitboxes; i++)
@@ -130,23 +133,35 @@ void HBF_DrawHitboxes(int player, int bonesComputed)
 		if (hb[i].bone < 0 || hb[i].bone >= g_pstudiohdr->numbones)
 			continue;
 		const float(*m)[4] = (*g_pBoneTransform)[hb[i].bone];
-		float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
-		for (int c = 0; c < 8; c++)
+		float ext[3], mid[3];
+		int ax = 0;
+		for (int a = 0; a < 3; a++)
 		{
-			const float p[3] = { c & 1 ? hb[i].bbmax[0] : hb[i].bbmin[0], c & 2 ? hb[i].bbmax[1] : hb[i].bbmin[1], c & 4 ? hb[i].bbmax[2] : hb[i].bbmin[2] };
-			for (int a = 0; a < 3; a++)
-			{
-				float w = m[a][0] * p[0] + m[a][1] * p[1] + m[a][2] * p[2] + m[a][3];
-				lo[a] = std::fmin(lo[a], w);
-				hi[a] = std::fmax(hi[a], w);
-			}
+			ext[a] = hb[i].bbmax[a] - hb[i].bbmin[a];
+			mid[a] = (hb[i].bbmax[a] + hb[i].bbmin[a]) * 0.5f;
+			if (ext[a] > ext[ax]) ax = a;
 		}
+		float w[2][3];
+		for (int e = 0; e < 2; e++)
+		{
+			float p[3] = { mid[0], mid[1], mid[2] };
+			p[ax] = e ? hb[i].bbmax[ax] : hb[i].bbmin[ax];
+			for (int a = 0; a < 3; a++)
+				w[e][a] = m[a][0] * p[0] + m[a][1] * p[1] + m[a][2] * p[2] + m[a][3];
+		}
+		float thick = (ext[0] + ext[1] + ext[2] - ext[ax]) * 0.5f; // half the mean of the two other sides: a thin core, so a hit outside it is a clear miss of the hitbox centre line
 		g_engfuncs.pfnMessageBegin(MSG_ONE, SVC_TEMPENTITY, nullptr, g_hbfShooter); // reliable: never dropped -> no blinking
-		g_engfuncs.pfnWriteByte(TE_BOX);
-		for (int a = 0; a < 3; a++) g_engfuncs.pfnWriteCoord(lo[a]);
-		for (int a = 0; a < 3; a++) g_engfuncs.pfnWriteCoord(hi[a]);
-		g_engfuncs.pfnWriteShort(2); // life, 0.1s units; refresh is 0.1s so a box is replaced before it expires
-		g_engfuncs.pfnWriteByte(0); g_engfuncs.pfnWriteByte(255); g_engfuncs.pfnWriteByte(0);
+		g_engfuncs.pfnWriteByte(TE_BEAMPOINTS);
+		for (int e = 0; e < 2; e++)
+			for (int a = 0; a < 3; a++) g_engfuncs.pfnWriteCoord(w[e][a]);
+		g_engfuncs.pfnWriteShort(spr);
+		g_engfuncs.pfnWriteByte(0); g_engfuncs.pfnWriteByte(0); // start frame, framerate
+		g_engfuncs.pfnWriteByte(2); // life, 0.1s units; refresh is 0.1s so a beam is replaced before it expires
+		g_engfuncs.pfnWriteByte((int)clamp<float>(thick * 5.f, 1.f, 255.f)); // width, 0.1 unit
+		g_engfuncs.pfnWriteByte(0); // noise
+		bool head = hb[i].group == 1;
+		g_engfuncs.pfnWriteByte(head ? 255 : 0); g_engfuncs.pfnWriteByte(head ? 0 : 255); g_engfuncs.pfnWriteByte(0);
+		g_engfuncs.pfnWriteByte(200); g_engfuncs.pfnWriteByte(0); // brightness, scroll speed
 		g_engfuncs.pfnMessageEnd();
 	}
 }
@@ -347,6 +362,7 @@ void (PlayerPreThinkPre)(edict_t* pEntity)
 }
 
 
+float g_gaitStep; // viewer frame time in s (0 = use the packet interval); set by ProcessAnimParams
 void StudioEstimateGait(player_anim_params_s& params)
 {
 	float dt;
@@ -388,38 +404,47 @@ void StudioEstimateGait(player_anim_params_s& params)
 	}
 	if (!est_velocity.x && !est_velocity.y)
 	{
-		float flYawDiff = flYaw - (int)(flYaw / 360) * 360;
+		// The client runs this once per RENDER frame, a deadband (|diff|<0.1) and a latch (modifier 0.05 below 5 deg, 3.5 above 90) make the
+		// result depend on the frame dt: legs freeze at 100fps, keep tracking at 500fps. Replay the packet interval in the viewer's frame steps.
+		bool sub = dt < 0.25f && g_gaitStep > 0;
+		int n = sub ? clamp<int>((int)(dt / g_gaitStep + 0.5f), 1, 100) : 1;
+		float sdt = sub ? g_gaitStep : dt;
+		for (int k = 0; k < n; k++)
+		{
+			flYaw = params.final_angles.y - params.gaityaw;
+			float flYawDiff = flYaw - (int)(flYaw / 360) * 360;
 
-		if (flYawDiff > 180)
-			flYawDiff -= 360;
+			if (flYawDiff > 180)
+				flYawDiff -= 360;
 
-		if (flYawDiff < -180)
-			flYawDiff += 360;
+			if (flYawDiff < -180)
+				flYawDiff += 360;
 
-		flYaw = fmod(flYaw, 360.0);
+			flYaw = fmod(flYaw, 360.0);
 
-		if (flYaw < -180)
-			flYaw += 360;
+			if (flYaw < -180)
+				flYaw += 360;
 
-		else if (flYaw > 180)
-			flYaw -= 360;
+			else if (flYaw > 180)
+				flYaw -= 360;
 
-		if (flYaw > -5.0 && flYaw < 5.0)
-			params.m_flYawModifier = 0.05;
+			if (flYaw > -5.0 && flYaw < 5.0)
+				params.m_flYawModifier = 0.05;
 
-		if (flYaw < -90.0 || flYaw > 90.0)
-			params.m_flYawModifier = 3.5;
+			if (flYaw < -90.0 || flYaw > 90.0)
+				params.m_flYawModifier = 3.5;
 
-		if (dt < 0.25)
-			flYawDiff *= dt * params.m_flYawModifier;
-		else
-			flYawDiff *= dt;
+			if (dt < 0.25)
+				flYawDiff *= sdt * params.m_flYawModifier;
+			else
+				flYawDiff *= dt;
 
-		if (fabsf(flYawDiff) < 0.1f)
-			flYawDiff = 0;
+			if (fabsf(flYawDiff) < 0.1f)
+				flYawDiff = 0;
 
-		params.gaityaw += flYawDiff;
-		params.gaityaw = params.gaityaw - (int)(params.gaityaw / 360) * 360;
+			params.gaityaw += flYawDiff;
+			params.gaityaw = params.gaityaw - (int)(params.gaityaw / 360) * 360;
+		}
 		params.m_flGaitMovement = 0;
 	}
 	else
@@ -931,6 +956,7 @@ void ProcessAnimParams(int id, int host_id, player_anim_params_s& params, player
 		{	
 			auto _host_client = api->GetClient(host_id - 1);
 			// lerp_msec is client-controlled: clamp like the engine's unlag (0..0.1s) so a client can't pick its own rewind time
+			g_gaitStep = clamp<float>(_host_client->lastcmd.msec * 0.001f, 0.002f, 0.02f); // msec = client frame time, client-controlled -> clamped
 			float lerp = _host_client->lastcmd.lerp_msec * 0.001f;
 			if (lerp > 0.1f)
 				HBF_LOG(2, id, "host %d lerp %.3f clamped to 0.1", host_id, lerp);
@@ -938,6 +964,7 @@ void ProcessAnimParams(int id, int host_id, player_anim_params_s& params, player
 		}
 		else
 		{
+			g_gaitStep = 0; // host 0 has no viewer frame time
 			params.final_angles = state->angles;
 			params.final_origin = state->origin;
 		}
