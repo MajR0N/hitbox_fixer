@@ -109,15 +109,18 @@ void HBF_CheckBones(int player, const int* chain, int n)
 				}
 }
 
-// level 3: every 0.2s send every hitbox of each (filtered) target to the lag-compensated viewer as a green TE_BOX (0.3s).
-// This is the exact pose the hit test uses, so compare it with the model you see.
+// level 3: every 0.2s send every hitbox of ONE target to the viewer as a green TE_BOX (0.3s): the target nearest the
+// crosshair, or the one picked with hbf_developer_player. The pose is the one the viewer's client is displaying right now
+// (last sent packet), NOT the rewound pose a shot tests, so the boxes must sit on the model even while it moves.
+// A shot that registers outside these boxes is a real desync. (Unreliable messages: ~20 boxes x several players overflow and blink.)
 // ponytail: boxes are world-axis AABBs of the rotated hitboxes (slightly bigger than the real ones); TE_BOX is unreliable, so all-players mode can drop boxes -> use hbf_developer_player.
 extern studiohdr_t* g_pstudiohdr;
 edict_t* g_hbfShooter; // set in PlayerPreThink, cleared in PlayerPostThinkPost
+bool g_hbfDrawNow; // true only around the forced bone setup in PlayerPreThinkPre
 void HBF_DrawHitboxes(int player, int bonesComputed)
 {
 	static double next[MAX_CLIENTS];
-	if (player < 0 || player >= MAX_CLIENTS || !g_hbfShooter || nofind || (g_hbfShooter->v.flags & FL_FAKECLIENT) ||
+	if (player < 0 || player >= MAX_CLIENTS || !g_hbfDrawNow || !g_hbfShooter || nofind || (g_hbfShooter->v.flags & FL_FAKECLIENT) ||
 		!HBF_Dev(3, player) || gpGlobals->time < next[player] || !g_pstudiohdr || bonesComputed != g_pstudiohdr->numbones)
 		return; // bonesComputed != numbones: partial chain, other bones are stale
 	next[player] = gpGlobals->time + 0.2;
@@ -307,14 +310,39 @@ void (PlayerPreThinkPre)(edict_t* pEntity)
 #endif
 	}
 
-	// level 3: build the target bones now (same pose a shot would test); HBF_DrawHitboxes runs at the end of the bone setup
+	// level 3: pose the client is displaying (last sent packet) for the target nearest the crosshair; see HBF_DrawHitboxes
 	if (!nofind && phbf_developer && phbf_developer->value >= 3)
+	{
+		Vector fwd, eye = pEntity->v.origin + pEntity->v.view_ofs;
+		g_engfuncs.pfnAngleVectors(pEntity->v.v_angle, fwd, nullptr, nullptr);
+		int best = -1;
+		float bestdot = 0.5f; // ~60 degrees
 		for (int t = 0; t < api->GetMaxClients(); t++)
 		{
 			auto tc = api->GetClient(t);
-			if (tc != _host_client && tc->active && tc->edict->v.modelindex && HBF_Dev(3, t))
-				CS_StudioSetupBones(api->GetModel(tc->edict->v.modelindex), 0, 0, tc->edict->v.angles, tc->edict->v.origin, tc->edict->v.controller, tc->edict->v.blending, -1, tc->edict);
+			if (tc == _host_client || !tc->active || !tc->edict->v.modelindex || !HBF_Dev(3, t))
+				continue;
+			Vector d = tc->edict->v.origin - eye;
+			float len = d.Length();
+			float dot = len > 1.0f ? (d.x * fwd.x + d.y * fwd.y + d.z * fwd.z) / len : 1.0f;
+			if (dot > bestdot)
+			{
+				best = t;
+				bestdot = dot;
+			}
 		}
+		auto& sent = player_params_history[host_id].hist[SV_UPDATE_MASK & (_host_client->netchan.outgoing_sequence - 1)][best < 0 ? 0 : best];
+		if (best >= 0 && sent.m_clTime != 0.0f)
+		{
+			auto tc = api->GetClient(best);
+			auto saved = player_params[best];
+			player_params[best] = sent;
+			g_hbfDrawNow = true;
+			CS_StudioSetupBones(api->GetModel(tc->edict->v.modelindex), 0, 0, tc->edict->v.angles, tc->edict->v.origin, tc->edict->v.controller, tc->edict->v.blending, -1, tc->edict);
+			g_hbfDrawNow = false;
+			player_params[best] = saved;
+		}
+	}
 	RETURN_META(MRES_IGNORED);
 }
 
