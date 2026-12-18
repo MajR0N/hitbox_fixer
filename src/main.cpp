@@ -1131,6 +1131,54 @@ void ProcessAnimParams(int id, int host_id, player_anim_params_s& params, player
 	}
 }
 
+// The same ray against OUR pose of the target (bones of the acked frame, boxes padded like the engine's 0.5 clienttrace size, then 1, 2, 4, 8).
+// Engine says MISS but ours says HIT = the engine tested a different pose than ours. Both say miss = the pose itself is off, "hits at +N" says by how much.
+static const char* HBF_OwnRay(edict_t* te, const float* v1, const float* d, float len)
+{
+	static char out[64];
+	CS_StudioSetupBones(api->GetModel(te->v.modelindex), 0, 0, te->v.angles, te->v.origin, te->v.controller, te->v.blending, -1, te);
+	if (!g_pstudiohdr)
+		return "no model";
+	auto hb = (const mstudiobbox_t*)((const byte*)g_pstudiohdr + g_pstudiohdr->hitboxindex);
+	for (float pad : { 0.5f, 1.f, 2.f, 4.f, 8.f })
+		for (int i = 0; i < g_pstudiohdr->numhitboxes; i++)
+		{
+			if (hb[i].bone < 0 || hb[i].bone >= g_pstudiohdr->numbones)
+				continue;
+			const float(*m)[4] = (*g_pBoneTransform)[hb[i].bone];
+			float o[3] = {}, l[3] = {}, t0 = 0.f, t1 = len; // ray in the bone's frame (rigid bones: transpose = inverse)
+			for (int k = 0; k < 3; k++)
+				for (int a = 0; a < 3; a++)
+				{
+					o[k] += m[a][k] * (v1[a] - m[a][3]);
+					l[k] += m[a][k] * d[a];
+				}
+			bool ok = true;
+			for (int k = 0; k < 3 && ok; k++)
+			{
+				float lo = hb[i].bbmin[k] - pad, hi = hb[i].bbmax[k] + pad;
+				if (fabsf(l[k]) < 1e-6f)
+					ok = o[k] >= lo && o[k] <= hi;
+				else
+				{
+					float a = (lo - o[k]) / l[k], b = (hi - o[k]) / l[k];
+					t0 = fmaxf(t0, fminf(a, b));
+					t1 = fminf(t1, fmaxf(a, b));
+					ok = t0 <= t1;
+				}
+			}
+			if (ok)
+			{
+				if (pad == 0.5f)
+					snprintf(out, sizeof out, "HIT box %d group %d", i, hb[i].group);
+				else
+					snprintf(out, sizeof out, "miss, hits with boxes +%.0f (box %d group %d)", pad, i, hb[i].group);
+				return out;
+			}
+		}
+	return "miss, nothing within +8";
+}
+
 // hbf_developer 1+: log every bullet of a human shooter against the pose the engine rewound the targets to (this is what the shot really tests):
 // HIT = player + hitgroup; MISS = the nearest player the ray passed within 80 units of, and by how much it missed his origin (horizontal / vertical).
 // Stand hull origin is mid-body: +-36 up/down standing, +-18 ducking, so "up 30" is a head-height miss.
@@ -1179,6 +1227,8 @@ void HBF_TraceLinePost(const float* v1, const float* v2, int, edict_t* skip, Tra
 		te->v.velocity.Length(), (te->v.flags & FL_DUCKING) ? "ducking" : "standing", th ? th->numhitboxes : -1, r_cachestudio ? r_cachestudio->value : -1.f);
 	if (hit == target)
 		HBF_LOG(1, sid, "  hitgroup %d", tr->iHitgroup);
+	if (te->v.modelindex && !nofind)
+		HBF_LOG(1, sid, "  ours: %s", HBF_OwnRay(te, v1, d, len));
 	RETURN_META(MRES_IGNORED);
 }
 
