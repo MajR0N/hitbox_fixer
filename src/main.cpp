@@ -20,6 +20,7 @@ cvar_t* phbf_developer_player;
 // 1 (default, matched the real client in tests) = standing legs always follow the aim (skip the 5..90 degree "planted" latch); 0 = original latch
 cvar_t hbf_gait_track = { "hbf_gait_track", "1", FCVAR_SERVER, 0.0f, NULL };
 cvar_t* phbf_gait_track;
+cvar_t* r_cachestudio; // ReHLDS hull cache, see StartFramePost
 char g_ExecConfigCmd[MAX_PATH];
 std::unique_ptr<players_api> api;
 GameType_e g_eGameType;
@@ -216,6 +217,10 @@ void TestFunc(uint32_t host_id, float t, float frac, uintptr_t sequence)
 #endif
 void (StartFramePost)()
 {
+	// The engine caches hitbox hulls keyed on the edict's origin/angles/sequence/frame/blending, not on our pose (gait, acked frame, per viewer):
+	// a still target keeps the first pose computed for ANY shooter. Re-asserted every frame in case a config turns it back on.
+	if (r_cachestudio && r_cachestudio->value != 0.0f)
+		g_engfuncs.pfnCvar_DirectSet(r_cachestudio, "0");
 	auto maxclients = api->GetMaxClients();
 	ServerFrameId++;
 	for (int id = 1; id <= maxclients; id++)
@@ -1315,6 +1320,7 @@ bool OnMetaAttach()
 	sv_unlag = g_engfuncs.pfnCVarGetPointer("sv_unlag");
 	sv_maxunlag = g_engfuncs.pfnCVarGetPointer("sv_maxunlag");
 	sv_unlagpush = g_engfuncs.pfnCVarGetPointer("sv_unlagpush");
+	r_cachestudio = g_engfuncs.pfnCVarGetPointer("r_cachestudio");
 
 	CVAR_REGISTER(&hf_hitbox_fix);
 	phf_hitbox_fix = CVAR_GET_POINTER(hf_hitbox_fix.name);
