@@ -38,7 +38,7 @@ Settings are in `addons/hitboxfixer/hbf.cfg`. You can also type them in the serv
 | Setting | What it does |
 |---|---|
 | `hbf_enabled 1` | `1` = plugin on, `0` = plugin off. |
-| `hbf_developer 0` | Only for finding problems. `0` = off, `1` = prints short messages (animation changes, broken bones), `2` = also prints a status line for each player twice a second, `3` = also draws one thin line per hitbox (head red, the rest green) for the player nearest your crosshair (or the one in `hbf_developer_player`), constantly, to human players who have lag compensation on. They show the pose your client displays, so they should sit on the model even when it moves; a shot that counts outside them is a real desync. Use together with `hbf_developer_player`. |
+| `hbf_developer 0` | Only for finding problems. `0` = off, `1` = prints short messages (animation changes, broken bones), `2` = also prints a status line for each player twice a second, `3` = also draws one thin line per hitbox (head red, the rest green) for the player nearest your crosshair (or the one in `hbf_developer_player`), constantly, to human players who have lag compensation on. They show the pose your client displays, so they should sit on the model even when it moves; a shot that counts outside them is a real desync. `4` = also the old yellow boxes. Use together with `hbf_developer_player`. |
 | `hbf_developer_player 0` | Print messages for one player only. Use the player number from the messages (`p3` = `3`). `0` = all players. |
 
 ## Credits

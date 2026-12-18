@@ -17,8 +17,8 @@ cvar_t* phbf_developer;
 cvar_t hbf_developer_player = { "hbf_developer_player", "0", FCVAR_SERVER, 0.0f, NULL };
 cvar_t* phbf_developer_player;
 
-// test switch: 1 = standing legs always follow the aim (skip the 5..90 degree "planted" latch) -> A/B which one the real client shows
-cvar_t hbf_gait_track = { "hbf_gait_track", "0", FCVAR_SERVER, 0.0f, NULL };
+// 1 (default, matched the real client in tests) = standing legs always follow the aim (skip the 5..90 degree "planted" latch); 0 = original latch
+cvar_t hbf_gait_track = { "hbf_gait_track", "1", FCVAR_SERVER, 0.0f, NULL };
 cvar_t* phbf_gait_track;
 char g_ExecConfigCmd[MAX_PATH];
 std::unique_ptr<players_api> api;
@@ -116,7 +116,7 @@ void HBF_CheckBones(int player, const int* chain, int n)
 // level 3: every 0.1s send ONE target's hitboxes to the viewer as TE_BEAMPOINTS "bones": the target nearest the crosshair,
 // or the one picked with hbf_developer_player. One beam per hitbox along its longest axis, thickness = its cross-section, head red.
 // The pose is the one the viewer's client is displaying right now (last sent packet), NOT the rewound pose a shot tests,
-// so the beams must sit on the model even while it moves. A shot that registers outside them is a real desync.
+// so the beams must sit on the model even while it moves. hbf_developer 4 adds the old AABB boxes. A shot that registers outside them is a real desync.
 // ponytail: a thick line instead of the 12-edge OBB wireframe (~6KB per refresh over the reliable channel); the box's orientation is still exact, only the cross-section is a round-ish ribbon.
 extern studiohdr_t* g_pstudiohdr;
 edict_t* g_hbfShooter; // set in PlayerPreThink, cleared in PlayerPostThinkPost
@@ -166,6 +166,28 @@ void HBF_DrawHitboxes(int player, int bonesComputed)
 		bool head = hb[i].group == 1;
 		g_engfuncs.pfnWriteByte(head ? 255 : 0); g_engfuncs.pfnWriteByte(head ? 0 : 255); g_engfuncs.pfnWriteByte(0);
 		g_engfuncs.pfnWriteByte(200); g_engfuncs.pfnWriteByte(0); // brightness, scroll speed
+		g_engfuncs.pfnMessageEnd();
+
+		if (phbf_developer->value < 4)
+			continue;
+		// level 4: also the old world-axis AABB (TE_BOX, bigger than the real rotated box), yellow so it can be told from the lines
+		float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
+		for (int c = 0; c < 8; c++)
+		{
+			const float p[3] = { c & 1 ? hb[i].bbmax[0] : hb[i].bbmin[0], c & 2 ? hb[i].bbmax[1] : hb[i].bbmin[1], c & 4 ? hb[i].bbmax[2] : hb[i].bbmin[2] };
+			for (int a = 0; a < 3; a++)
+			{
+				float v = m[a][0] * p[0] + m[a][1] * p[1] + m[a][2] * p[2] + m[a][3];
+				lo[a] = std::fmin(lo[a], v);
+				hi[a] = std::fmax(hi[a], v);
+			}
+		}
+		g_engfuncs.pfnMessageBegin(MSG_ONE, SVC_TEMPENTITY, nullptr, g_hbfShooter);
+		g_engfuncs.pfnWriteByte(TE_BOX);
+		for (int a = 0; a < 3; a++) g_engfuncs.pfnWriteCoord(lo[a]);
+		for (int a = 0; a < 3; a++) g_engfuncs.pfnWriteCoord(hi[a]);
+		g_engfuncs.pfnWriteShort(2);
+		g_engfuncs.pfnWriteByte(255); g_engfuncs.pfnWriteByte(255); g_engfuncs.pfnWriteByte(0);
 		g_engfuncs.pfnMessageEnd();
 	}
 }
