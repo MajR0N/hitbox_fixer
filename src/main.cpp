@@ -124,6 +124,34 @@ void HBF_CheckBones(int player, const int* chain, int n)
 extern studiohdr_t* g_pstudiohdr;
 edict_t* g_hbfShooter; // set in PlayerPreThink, cleared in PlayerPostThinkPost
 bool g_hbfDrawNow; // true only around the forced bone setup in PlayerPreThinkPre
+
+// ReHLDS traces a player without a shield (gamestate 1) as "every hitbox but the last, box 20 skipped": right only for the stock 21-box layout.
+// Any other layout loses a real limb box (65 of 255 models on this server) and tests an unfilled hull slot. gamestate != 1 = every box is tested.
+// ponytail: only inside the shooter's own think window (Pre -> PostThinkPost); traces made outside it (StartFrame AI) still skip.
+static uint32_t g_gsMask;
+static void HBF_ShieldSkip(bool off)
+{
+	for (int t = 0; t < api->GetMaxClients(); t++)
+	{
+		auto tc = api->GetClient(t);
+		if (!off)
+		{
+			if (g_gsMask & (1u << t))
+				tc->edict->v.gamestate = 1;
+		}
+		else if (tc->active && tc->edict->v.gamestate == 1 && tc->edict->v.modelindex)
+		{
+			auto h = (studiohdr_t*)GET_MODEL_PTR(tc->edict);
+			if (h && h->numhitboxes != 21)
+			{
+				tc->edict->v.gamestate = 2;
+				g_gsMask |= 1u << t;
+			}
+		}
+	}
+	if (!off)
+		g_gsMask = 0;
+}
 void HBF_DrawHitboxes(int player, int bonesComputed)
 {
 	static double next[MAX_CLIENTS];
@@ -221,8 +249,15 @@ void (StartFramePost)()
 {
 	// The engine caches hitbox hulls keyed on the edict's origin/angles/sequence/frame/blending, not on our pose (gait, acked frame, per viewer):
 	// a still target keeps the first pose computed for ANY shooter. Re-asserted every frame in case a config turns it back on.
+	if (!r_cachestudio)
+		r_cachestudio = g_engfuncs.pfnCVarGetPointer("r_cachestudio");
+	static bool said;
+	if (!said && (said = true))
+		UTIL_ServerPrint("[HBF] r_cachestudio %s\n", r_cachestudio ? "found: forced to 0" : "NOT FOUND: engine hull cache stays ON, shots test stale poses");
 	if (r_cachestudio && r_cachestudio->value != 0.0f)
 		g_engfuncs.pfnCvar_DirectSet(r_cachestudio, "0");
+	if (g_gsMask)
+		HBF_ShieldSkip(false); // a think window that never reached PostThinkPost
 	auto maxclients = api->GetMaxClients();
 	ServerFrameId++;
 	for (int id = 1; id <= maxclients; id++)
@@ -276,6 +311,7 @@ void (PlayerPreThinkPre)(edict_t* pEntity)
 
 	nofind = 1;
 	g_hbfShooter = pEntity;
+	HBF_ShieldSkip(true);
 	if (_host_client->fakeclient)
 	{
 		nofind = 0; // bots have no acked frames to rewind to: fixed bones at the current server pose, not vanilla
@@ -1137,9 +1173,10 @@ void HBF_TraceLinePost(const float* v1, const float* v2, int, edict_t* skip, Tra
 		RETURN_META(MRES_IGNORED);
 	}
 	auto te = api->GetClient(target - 1)->edict;
-	HBF_LOG(1, sid, "shot %s p%d dist %.0f ray-vs-origin: side %.1f up %.1f | target speed %.0f %s",
+	auto th = (studiohdr_t*)GET_MODEL_PTR(te);
+	HBF_LOG(1, sid, "shot %s p%d dist %.0f ray-vs-origin: side %.1f up %.1f | target speed %.0f %s | hitboxes %d cache %.0f",
 		hit == target ? "HIT" : "MISS near", target, along, sqrtf(off[0] * off[0] + off[1] * off[1]), off[2],
-		te->v.velocity.Length(), (te->v.flags & FL_DUCKING) ? "ducking" : "standing");
+		te->v.velocity.Length(), (te->v.flags & FL_DUCKING) ? "ducking" : "standing", th ? th->numhitboxes : -1, r_cachestudio ? r_cachestudio->value : -1.f);
 	if (hit == target)
 		HBF_LOG(1, sid, "  hitgroup %d", tr->iHitgroup);
 	RETURN_META(MRES_IGNORED);
@@ -1149,6 +1186,7 @@ void PlayerPostThinkPost(edict_t* pEntity)
 {
 	nofind = 0;
 	g_hbfShooter = nullptr;
+	HBF_ShieldSkip(false);
 
 	auto maxclients = api->GetMaxClients();
 	for (int id = 1; id <= maxclients; id++)
