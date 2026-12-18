@@ -50,6 +50,7 @@ struct player_anim_params_hist_s
 };
 uint32_t ServerFrameId;
 player_anim_params_hist_s player_params_history[MAX_CLIENTS+1]{};
+player_anim_params_s g_lastSeen[MAX_CLIENTS + 1][MAX_CLIENTS]{}; // [viewer][target]: newest state written, see AddToFullPackPost
 player_anim_params_s player_params[MAX_CLIENTS + 1]{}; // last = scratch slot for non-player bone setup
 
 subhook_t Server_GetBlendingInterfaceHook{};
@@ -74,6 +75,7 @@ void (PutInServer)(edict_t* pEntity)
 	}
 	auto host_id = ENTINDEX(pEntity);
 	memset(&player_params_history[host_id], 0, sizeof(player_params_history[host_id]));
+	memset(g_lastSeen[host_id], 0, sizeof(g_lastSeen[host_id]));
 	RETURN_META(MRES_IGNORED);
 }
 
@@ -1174,10 +1176,13 @@ int	(AddToFullPackPost)(struct entity_state_s* state, int e, edict_t* ent, edict
 		RETURN_META_VALUE(MRES_IGNORED, 0);
 	}
 	auto id = ENTINDEX(ent) - 1;
-	ProcessAnimParams(id, host_id,
-		player_params_history[host_id].hist[SV_UPDATE_MASK & (_host_client->netchan.outgoing_sequence)][id],
-		player_params_history[host_id].hist[SV_UPDATE_MASK & (_host_client->netchan.outgoing_sequence - 1)][id],
-		state);
+	// Slots are only written while the target is visible, so slot N-1 may be left over from an older peek (logs: dt 0.9..6 s). The client keeps the
+	// last state it saw: use that when it is newer than slot N-1. time check = a second build in the same frame must not use itself as "previous".
+	auto& cur = player_params_history[host_id].hist[SV_UPDATE_MASK & (_host_client->netchan.outgoing_sequence)][id];
+	auto& slot = player_params_history[host_id].hist[SV_UPDATE_MASK & (_host_client->netchan.outgoing_sequence - 1)][id];
+	auto& seen = g_lastSeen[host_id][id];
+	ProcessAnimParams(id, host_id, cur, (slot.m_clTime < seen.m_clTime && seen.m_clTime < gpGlobals->time) ? seen : slot, state);
+	seen = cur;
 
 	RETURN_META_VALUE(MRES_IGNORED, 0);
 }
