@@ -23,6 +23,10 @@ One of:
 - [x] A player cannot choose a longer "rewind time" than the server allows (limited to 0.1 seconds, like the engine does).
 - [x] A new player no longer starts with legs turned the wrong way for the first moment.
 - [x] Non-player entities (monsters, hostages) use the client-estimated frame (extrapolated from animtime) instead of the stale think-time frame.
+- [x] The pose is taken at the moment your client saw it: the server reads the packet you acknowledged (not an average ping) and, with `hbf_unlag_pose 2`, shifts it back by each move's place in the packet.
+- [x] Legs turn like the client's legs: the server replays the client's gait code (planted legs, catch-up speed, the turn at about 97 degrees, crouching and stopping after a strafe), using your own frame time.
+- [x] Hitbox tuning knobs for what is left: a head / leg shift (`hbf_off_head`, `hbf_off_leg`) and a vertical shift.
+- [x] Shots are logged with the evidence needed to debug them (`hbf_developer 1` and up).
 ## Downloads
 * [Release builds](https://github.com/MajR0N/hitbox_fixer/releases)
 ## How to install
@@ -39,7 +43,36 @@ Settings are in `addons/hitboxfixer/hbf.cfg`. You can also type them in the serv
 |---|---|
 | `hbf_enabled 1` | `1` = plugin on, `0` = plugin off. |
 | `hbf_developer 0` | Only for finding problems. `0` = off, `1` = prints short messages (animation changes, broken bones) and one line per bullet a human fires: `HIT` + hitgroup, or `MISS near pN` with how far the ray passed from that player's origin (side / up, in units) against the lag-compensated pose, `2` = also prints a status line for each player twice a second, `3` = also draws one thin line per hitbox (head red, the rest green) for the player nearest your crosshair (or the one in `hbf_developer_player`), constantly, to human players who have lag compensation on. They show the pose your client displays, so they should sit on the model even when it moves; a shot that counts outside them is a real desync. `4` = also two yellow edges of each true-size rotated box (the real hitbox outline). Use together with `hbf_developer_player`. |
+| `hbf_unlag_pose 2` | Which moment the target's pose is taken from. `0` = the server's own pose history. `1` = the pose at the time the engine rewinds to (the packet you acknowledged). `2` = like `1`, and each move in the packet is shifted back by its own remaining time (use with the engine's `sv_unlag_permove`). |
+| `hbf_gait_thresh 97.0805597` | The angle (degrees) between torso and legs at which a standing target's legs start turning to catch up. Tuned by hand on a live server; the odd digits matter, one step either way makes the legs look late or the hitbox early. |
+| `hbf_gait_fast 3.5` / `hbf_gait_slow 0.05` | How fast the legs catch up (fast) and how slowly they move while the torso is within 5 degrees (slow). Same values as the client uses. |
+| `hbf_gait_move 1` | After a moving target stops (for example after A-D strafing) the legs turn to the view. `0` = off. |
+| `hbf_gait_duck 1` | A crouching target's legs follow the torso. `0` = off. |
+| `hbf_gait_track 0` | Debug: force the legs to always follow the torso. Leave at `0`: the client keeps its legs planted for a while and this makes the hitbox differ. |
+| `hbf_off_head "0 1 0"` | Shifts the head hitbox by "forward right up" units, measured in the body's frame. The default is what worked on the test server. |
+| `hbf_off_leg "0 0 0"` | The same for both leg hitboxes. A shift fixes a constant displacement, not a leg pointing the wrong way. |
+| `hbf_zoff_stand 0` / `hbf_zoff_duck 0` | Vertical shift of the whole pose (units), standing and crouching. A tuning aid. |
 | `hbf_developer_player 0` | Print messages for one player only. Use the player number from the messages (`p3` = `3`). `0` = all players. |
+
+## Tuning a hitbox
+1. Stand a target still. Debug lines for a moving target lag behind it by up to 0.1 s, so judge only a stopped target.
+2. Set `hbf_developer 3` (or `4` for more detail) and look at the target from the front and from the side.
+3. Change `hbf_off_head "0 1 0"` one number at a time (forward, right, up) until the red head box sits on the head.
+4. The shot log (`hbf_developer 1`) prints for each shot: HIT or MISS, how far a miss passed, the age of the packet you acknowledged, packet loss, and the target's animation. Send those lines with a bug report.
+
+## Optional engine settings (custom ReHLDS build)
+The plugin works with stock ReHLDS. A custom ReHLDS build adds three switches for the same problem. They do not exist in stock ReHLDS.
+
+| Setting | What it does |
+|---|---|
+| `sv_unlag_permove 1` | Each move in a packet is rewound by its own time, not once for the whole packet. Pair with `hbf_unlag_pose 2`. |
+| `sv_hitbox_pad 1` | Widens a player's box by this many units in the first (cheap) test of a trace, so an arm or a raised gun that sticks out of the box can still be hit. |
+| `sv_hitbox_grow 0.75` | Units added to each side of every hitbox in the exact test. `-1` = stock (0.5). |
+
+## Known limits
+* The client turns the legs itself and its code differs a little between client builds; a few percent of leg shots can still disagree. Use `hbf_off_leg` or bigger leg boxes in the models if that bothers you.
+* Debug lines on a moving target lag behind the model; this is the drawing, not the hitbox.
+* Weapon spread and recoil are separate from hitboxes and belong to ReGameDLL (see the companion AccuracyFix plugin).
 
 ## Credits
 * **[Garey27](https://github.com/Garey27)** - author of the original Hitbox Fixer. The plugin and the idea are his; this fork builds on his work.
