@@ -27,7 +27,7 @@ cvar_t hbf_zoff_duck = { "hbf_zoff_duck", "0", FCVAR_SERVER, 0.0f, NULL };
 cvar_t* phbf_zoff_stand;
 cvar_t* phbf_zoff_duck;
 // "forward right up" shift in units (body frame) of the head / leg hitboxes, see HBF_ApplyBoxOffsets
-cvar_t hbf_off_head = { "hbf_off_head", "0 0 0", FCVAR_SERVER, 0.0f, NULL };
+cvar_t hbf_off_head = { "hbf_off_head", "0 1 0", FCVAR_SERVER, 0.0f, NULL };
 cvar_t hbf_off_leg = { "hbf_off_leg", "0 0 0", FCVAR_SERVER, 0.0f, NULL };
 cvar_t* phbf_off_head;
 cvar_t* phbf_off_leg;
@@ -47,7 +47,7 @@ cvar_t* phbf_gait_duck;
 cvar_t hbf_gait_move = { "hbf_gait_move", "1", FCVAR_SERVER, 0.0f, NULL };
 cvar_t* phbf_gait_move;
 // 2 = same, shifted back per move by the time of the moves that follow it in the packet. 1 = experimental: pose of a shot is taken at the engine's own rewind time (acked packet time - max(lerp, update interval)), interpolated between the two packets around it; 0 = pose of the acked packet
-cvar_t hbf_unlag_pose = { "hbf_unlag_pose", "0", FCVAR_SERVER, 0.0f, NULL };
+cvar_t hbf_unlag_pose = { "hbf_unlag_pose", "2", FCVAR_SERVER, 0.0f, NULL };
 cvar_t* phbf_unlag_pose;
 double g_svNow; // server time at the end of the move packet being run: StartFrame time + this and next frame, see HBF_PoseAtUnlagTime
 cvar_t* r_cachestudio; // ReHLDS hull cache, see StartFramePost
