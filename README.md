@@ -14,6 +14,8 @@ So what you hit on your screen is what the server checks.
 One of:
 * HLDS version 8648 
 * [REHLDS](https://github.com/dreamstalker/rehlds/releases) version 3.10 or above 
+**This fork is developed and tested on a modified ReHLDS** (a ReHLDS build with three extra lag-compensation settings, see "Optional engine settings" below). It also runs on stock ReHLDS, but the timing fixes work best with the modified engine.
+
 ## Fixes
 - [x] Fixes absolutely broken hitboxes when numblends == 1 (ducking/standing in reload weapon or plant c4 animation).
 - [x] Hitbox backtrack based on client-side position.
@@ -60,8 +62,8 @@ Settings are in `addons/hitboxfixer/hbf.cfg`. You can also type them in the serv
 3. Change `hbf_off_head "0 1 0"` one number at a time (forward, right, up) until the red head box sits on the head.
 4. The shot log (`hbf_developer 1`) prints for each shot: HIT or MISS, how far a miss passed, the age of the packet you acknowledged, packet loss, and the target's animation. Send those lines with a bug report.
 
-## Optional engine settings (custom ReHLDS build)
-The plugin works with stock ReHLDS. A custom ReHLDS build adds three switches for the same problem. They do not exist in stock ReHLDS.
+## Modified ReHLDS (recommended)
+Everything in this fork is developed and tested on a modified ReHLDS build. The plugin also works with stock ReHLDS, but without these three switches the timing of the rewind is less exact (`hbf_unlag_pose 2` then only has the plugin half). The switches do not exist in stock ReHLDS, and the modified engine is not published yet.
 
 | Setting | What it does |
 |---|---|
